@@ -1,0 +1,29 @@
+# jokelboard-wrapper
+
+> Unofficial API wrappers for Jokelboard (a card/board tool), shipped as three parallel clients — TypeScript, plain JavaScript, and Python — with shared cross-language documentation. There is no code generator; the three clients are hand-kept in sync.
+
+Jokelboard has two separate API surfaces: a general-purpose Programmatic API (`/boards/...`) and a narrower Plugin API (`/plugin/boards/...`) for checklist-focused integrations. Token kind (board / profile / org) determines which surface(s) a given token can reach — org tokens in particular cannot use the Plugin API at all. This is the single most common integration mistake; read Token compatibility before writing any auth code.
+
+## Docs
+
+- [Authentication](docs/authentication.md): Token kinds, scopes, where tokens are created, and security guidance.
+- [Token compatibility](docs/token-compatibility.md): Which token kind can reach the Programmatic API vs. the Plugin API, and how to migrate a Plugin API call to the Programmatic API equivalent.
+- [API reference](docs/api-reference.md): Every public method across all three clients (Me, Boards, Lists, Cards, Vault, Tokens, Plugin API, client options).
+- [Error handling](docs/error-handling.md): The three shared error classes, the full error code table, and automatic retry behavior.
+- [Examples](docs/examples/): One runnable example per language (`basic.ts`, `basic.js`, `basic.py`).
+
+## Package READMEs
+
+- [TypeScript package](packages/typescript/README.md)
+- [JavaScript package](packages/js/README.md)
+- [Python package](packages/python/README.md)
+
+## For coding agents
+
+- [AGENTS.md](AGENTS.md): repo layout, build/test commands, cross-language sync rules, and things not to do.
+
+## Optional
+
+- [llms-full.txt](llms-full.txt): every doc above concatenated into a single file, for tools that want the full corpus in one request instead of following links.
+- [CHANGELOG](CHANGELOG.md)
+- [License](README.md#license): MIT
