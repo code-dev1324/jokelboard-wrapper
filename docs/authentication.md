@@ -8,6 +8,8 @@ Jokelboard uses bearer tokens with the prefix `jkb_`. There are three token kind
 | `profile` | Your personal boards | User Settings → Security → API Keys |
 | `org` | All boards in an organisation | Organisation admin → API Keys |
 
+Not every kind can reach every API surface — org tokens in particular cannot use the Plugin API. See [Token compatibility](./token-compatibility.md) for the full matrix before picking a token kind.
+
 ## Scopes
 
 | Scope | Allows |

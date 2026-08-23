@@ -36,6 +36,7 @@ with JokelboardClient(token="jkb_...") as client:
 ## Documentation
 
 - [Authentication](./docs/authentication.md)
+- [Token compatibility](./docs/token-compatibility.md) — which token types can reach the Programmatic API vs. the Plugin API
 - [Error handling](./docs/error-handling.md)
 - [API reference](./docs/api-reference.md)
 - [Examples](./docs/examples/)
@@ -46,12 +47,12 @@ with JokelboardClient(token="jkb_...") as client:
 |---------|-----------|
 | Boards (list, get, replace) | ✅ |
 | Lists (create) | ✅ |
-| Cards (create, update, move, link, comment) | ✅ |
+| Cards (create, update, patch, move, link, comment) | ✅ |
 | Vault (list, vault, restore, purge) | ✅ |
 | Board tokens | ✅ |
 | Profile tokens | ✅ |
 | Org tokens + bot config | ✅ |
-| Plugin API (checklist) | ✅ |
+| Plugin API (checklist) | ✅ — **not available to org tokens**, see [token compatibility](./docs/token-compatibility.md) |
 | Auto-retry on rate limit | ✅ |
 | Revision conflict error | ✅ |
 

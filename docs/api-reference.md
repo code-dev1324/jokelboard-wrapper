@@ -57,13 +57,26 @@ Creates a card. Returns `{ id, ticket, createdAt, title, categoryId }`.
 | `revision` | number | |
 
 ### `updateCard(boardId, cardId, fields)` / `update_card(board_id, card_id, fields)`
-Partially update a card. Only include fields you want to change. Pass `null` to clear optional fields.
+Partially update a card. Only include fields you want to change. Pass `null` to clear optional fields. This is a raw PATCH — if you pass a `revision`, it's on you to have fetched a current one; on a stale revision the call throws `RevisionConflictError` with no retry. Use `patchCard` instead when you're reading-then-writing a field (like `checklist`) to avoid managing revisions by hand.
 
 **Setting custom field values:**
 ```ts
 await client.updateCard('board-id', 'card-id', {
   fieldValues: { 'owner-team': 'platform', 'discord-id': '1234567890' },
 });
+```
+
+### `patchCard(boardId, cardId, patchOrFn)` / `patch_card(board_id, card_id, patch_or_fn)`
+Revision-safe card update. Accepts either a plain fields object (same shape as `updateCard`) or a function `(card, list, board) => fields` that receives the card's current state and returns the patch to apply. The wrapper fetches the board's current revision, calls your function against it, and retries automatically (up to `maxConflictRetries`, default 1) if another writer wins the race — no manual revision handling needed. Prefer this over `updateCard` for read-modify-write patches, especially on fields like `checklist` where the API requires the whole array on every write.
+
+```ts
+await client.patchCard('board-id', 'card-id', card => ({
+  checklist: {
+    items: card.checklist.items.map(item =>
+      item.id === 'item-id' ? { ...item, done: true } : item
+    ),
+  },
+}));
 ```
 
 ### `moveCard(boardId, cardId, toListId, options?)` / `move_card(...)`
