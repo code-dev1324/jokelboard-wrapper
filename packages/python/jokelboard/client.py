@@ -4,18 +4,21 @@ from __future__ import annotations
 
 import threading
 import time
-from typing import Any, Callable, Optional, Union
-from urllib.parse import urlparse
+from typing import Any, Callable, Iterator, Optional, Union
+from urllib.parse import quote, urlencode, urlparse
 
 import httpx
 
 from .errors import JokelboardConfigurationError, JokelboardError, RateLimitError, RevisionConflictError
+from .events import iter_events
 from .types import (
-    Board, BoardCard, BoardData, BoardList, BoardSummary,
+    Board, BoardCard, BoardChangedEvent, BoardData, BoardList, BoardRevision, BoardSummary,
     CardLink, CardMatch, PluginBoard, PatchCardFn, Token, VaultEntry,
 )
 
 DEFAULT_BASE_URL = "https://api.jokelboard.com/api/v1"
+SANDBOX_BASE_URL = "https://api.jokelboard.com/api/sandbox/v1"
+_UNSET: Any = object()  # distinguishes "not passed" from an explicit None
 DEFAULT_TIMEOUT = 10.0
 DEFAULT_MAX_RETRIES = 3
 DEFAULT_MAX_CONFLICT_RETRIES = 1
@@ -42,6 +45,35 @@ def _require_id(value: Any, name: str) -> str:
     if not isinstance(value, (str, int)) or not str(value).strip():
         raise JokelboardConfigurationError(f"{name} must be a non-empty string or number.")
     return str(value).strip()
+
+
+def _encode_id(value: Any, name: str) -> str:
+    return quote(_require_id(value, name), safe="")
+
+
+def _is_read_denied(err: JokelboardError) -> bool:
+    """A key may be allowed to write a board it cannot read (org endpoint permissions)."""
+    permission = err.raw.get("permission") if isinstance(err.raw, dict) else None
+    return err.code == "api_endpoint_permission_denied" and permission in (None, "boards.read")
+
+
+def _board_query(
+    projection: Optional[str], list_id: Optional[str], lists: Optional[list[str]], images: Optional[str]
+) -> str:
+    if list_id is not None and lists is not None:
+        raise JokelboardConfigurationError("Pass list_id or lists, not both.")
+    params: list[tuple[str, str]] = []
+    if projection:
+        params.append(("projection", projection))
+    if list_id is not None:
+        params.append(("listId", _require_id(list_id, "list_id")))
+    if lists is not None:
+        if not isinstance(lists, list) or not lists:
+            raise JokelboardConfigurationError("lists must be a non-empty list.")
+        params.append(("lists", ",".join(_require_id(l, "lists") for l in lists)))
+    if images:
+        params.append(("images", images))
+    return f"?{urlencode(params, safe=',')}" if params else ""
 
 
 def _sanitise_comment(text: str) -> str:
@@ -77,8 +109,11 @@ class BoardClient:
         self.id = board_id
 
     # Board
-    def get(self) -> Board:
-        return self._api.get_board(self.id)
+    def get(self, **kwargs: Any) -> Board:
+        return self._api.get_board(self.id, **kwargs)
+
+    def get_revision(self) -> BoardRevision:
+        return self._api.get_board_revision(self.id)
 
     def get_lists(self) -> list[BoardList]:
         return self._api.get_lists(self.id)
@@ -152,8 +187,8 @@ class BoardClient:
         return self._api.purge_card(self.id, card_id, revision)
 
     # Lists
-    def create_list(self, title: str) -> dict[str, Any]:
-        return self._api.create_list(self.id, title)
+    def create_list(self, title: str, **kwargs: Any) -> BoardList:
+        return self._api.create_list(self.id, title, **kwargs)
 
     # Plugin
     def plugin_get(self) -> PluginBoard:
@@ -201,6 +236,7 @@ class JokelboardClient:
         max_retries: int = DEFAULT_MAX_RETRIES,
         max_conflict_retries: int = DEFAULT_MAX_CONFLICT_RETRIES,
         http_client: Optional[httpx.Client] = None,
+        headers: Optional[dict[str, str]] = None,
     ) -> None:
         """
         Args:
@@ -212,6 +248,7 @@ class JokelboardClient:
             max_retries: Max 429 retry attempts (default 3).
             max_conflict_retries: Max revision-conflict retries (default 1).
             http_client: Provide your own ``httpx.Client`` for testing.
+            headers: Extra request headers; ``Authorization`` cannot be overridden.
         """
         t = _require_id(token, "token")
         if not t.startswith("jkb_") or len(t) > 256 or any(c.isspace() for c in t):
@@ -222,13 +259,14 @@ class JokelboardClient:
             _require_id(default_board_id, "default_board_id") if default_board_id else None
         )
         self._base_url = _normalise_base_url(base_url)
+        self._headers = {k: v for k, v in (headers or {}).items() if k.lower() != "authorization"}
         self._retry_on_rate_limit = retry_on_rate_limit
         self._max_retries = max(0, int(max_retries))
         self._max_conflict_retries = max(0, int(max_conflict_retries))
 
         self._http = http_client or httpx.Client(
             base_url=self._base_url,
-            headers={"Authorization": f"Bearer {t}"},
+            headers={**self._headers, "Authorization": f"Bearer {t}"},
             timeout=timeout,
         )
 
@@ -259,7 +297,7 @@ class JokelboardClient:
     def _request(self, method: str, path: str, body: Optional[dict[str, Any]] = None, attempt: int = 0) -> Any:
         ctx = {"method": method, "path": path}
         try:
-            res = self._http.request(method, path, json=body)
+            res = self._http.request(method, path, json=body, headers=self._headers or None)
         except httpx.TimeoutException:
             raise JokelboardError("request_timeout", "Request timed out.", None, None, **ctx)
         except Exception as exc:
@@ -275,17 +313,21 @@ class JokelboardClient:
         if res.is_success:
             return data
 
-        if res.status_code == 429:
+        error_code = data.get("error") if isinstance(data, dict) else None
+        server_busy = res.status_code == 503 and error_code == "server_busy"
+        if res.status_code == 429 or server_busy:
             retry_after = int((data or {}).get("retryAfter", res.headers.get("retry-after", 1)) or 1)
             if self._retry_on_rate_limit and attempt < self._max_retries:
                 time.sleep(retry_after)
                 return self._request(method, path, body, attempt + 1)
-            raise RateLimitError(
-                (data or {}).get("message", "Rate limit exceeded."),
-                retry_after,
-                redacted,
-                **ctx,
-            )
+            if not server_busy:
+                raise RateLimitError(
+                    (data or {}).get("message", "Rate limit exceeded."),
+                    retry_after,
+                    redacted,
+                    code=error_code or "rate_limited",
+                    **ctx,
+                )
 
         if res.status_code == 409 and (data or {}).get("error") == "revision_conflict":
             raise RevisionConflictError(
@@ -329,6 +371,33 @@ class JokelboardClient:
                         continue
                     raise
 
+    def _write(
+        self,
+        board_id: str,
+        load: Callable[[], Any],
+        operation: Callable[[Any, Optional[int]], Any],
+    ) -> Any:
+        """Like ``_with_revision``, but proceeds unguarded when the key may write but not read."""
+        with self._get_write_lock(board_id):
+            attempt = 0
+            while True:
+                current = None
+                try:
+                    current = load()
+                except JokelboardError as err:
+                    if not _is_read_denied(err):
+                        raise
+                if current is not None and current.get("revision") is None:
+                    raise JokelboardError("invalid_response", "Board response missing revision.", None, current)
+                revision = current.get("revision") if current is not None else None
+                try:
+                    return operation(current if current and "data" in current else None, revision)
+                except RevisionConflictError:
+                    if current is not None and attempt < self._max_conflict_retries:
+                        attempt += 1
+                        continue
+                    raise
+
     def with_fresh_revision(
         self,
         board_id: Optional[str],
@@ -369,7 +438,7 @@ class JokelboardClient:
     # ---- Me ----
 
     def get_me(self) -> dict[str, Any]:
-        """Return token owner and metadata."""
+        """Return token metadata plus ``user`` (board/profile keys) or ``organisation`` (org keys)."""
         return self._request("GET", "/me")
 
     # ---- Boards ----
@@ -378,13 +447,59 @@ class JokelboardClient:
         """List all boards reachable by the token."""
         return self._request("GET", "/boards")["boards"]
 
-    def get_board(self, board_id: Optional[str] = None) -> Board:
-        """Fetch a board with its full data payload."""
-        bid = self.resolve_board_id(board_id)
-        d = self._request("GET", f"/boards/{bid}")
+    def get_board(
+        self,
+        board_id: Optional[str] = None,
+        *,
+        projection: Optional[str] = None,
+        list_id: Optional[str] = None,
+        lists: Optional[list[str]] = None,
+        images: Optional[str] = None,
+    ) -> Board:
+        """
+        Fetch a board.
+
+        Args:
+            projection: ``"cards"`` drops comments, attachments, covers, vaulted cards and presets.
+            list_id: Return only this list. Do not combine with ``lists``.
+            lists: Return only these lists.
+            images: ``"refs"`` or ``"embed"`` for cover images.
+        """
+        bid = _encode_id(self.resolve_board_id(board_id), "board_id")
+        d = self._request("GET", f"/boards/{bid}{_board_query(projection, list_id, lists, images)}")
         if not isinstance(d.get("board", {}).get("data", {}).get("lists"), list):
             raise JokelboardError("invalid_response", "Invalid board response.", None, d)
         return d["board"]
+
+    def get_board_revision(self, board_id: Optional[str] = None) -> BoardRevision:
+        """Cheap change probe: identity and current revision only."""
+        bid = _encode_id(self.resolve_board_id(board_id), "board_id")
+        d = self._request("GET", f"/boards/{bid}/revision")
+        if not isinstance((d or {}).get("revision"), int):
+            raise JokelboardError("invalid_response", "Invalid board revision response.", None, d)
+        return d
+
+    def stream_events(
+        self,
+        *,
+        on_open: Optional[Callable[[], None]] = None,
+        reconnect_delay: float = 1.0,
+    ) -> Iterator[BoardChangedEvent]:
+        """
+        Yield ``board.changed`` events from a WebSocket, reconnecting automatically.
+        Blocks while waiting. Needs the ``events`` extra: ``pip install 'jokelboard[events]'``.
+
+        Args:
+            on_open: Called after every (re)connect. Nothing is replayed, so re-check revisions here.
+            reconnect_delay: First reconnect delay in seconds, doubling up to 60.
+        """
+        return iter_events(
+            "ws" + self._base_url[len("http"):] + "/events",
+            {**self._headers, "Authorization": f"Bearer {self._token}"},
+            self.list_boards,
+            on_open=on_open,
+            reconnect_delay=reconnect_delay,
+        )
 
     def get_lists(self, board_id: Optional[str] = None) -> list[BoardList]:
         """Return all lists on a board."""
@@ -396,7 +511,9 @@ class JokelboardClient:
         body: dict[str, Any] = {"data": data}
         if revision is not None:
             body["revision"] = revision
-        return self._request("PUT", f"/boards/{bid}", body)["board"]
+        d = self._request("PUT", f"/boards/{_encode_id(bid, 'board_id')}", body)
+        # A key that cannot read the board gets only the new revision back.
+        return d.get("board") or {"id": bid, "revision": d.get("revision")}
 
     # ---- Card search ----
 
@@ -428,13 +545,20 @@ class JokelboardClient:
 
     # ---- Lists ----
 
-    def create_list(self, board_id: Optional[str], title: str) -> dict[str, Any]:
-        """Create a new list."""
+    def create_list(self, board_id: Optional[str], title: str, *, id: Optional[str] = None) -> BoardList:
+        """Create a new list and return it."""
         bid = self.resolve_board_id(board_id)
         clean_title = _require_id(title, "title")
-        return self._with_revision(bid, lambda _b, rev: self._request(
-            "POST", f"/boards/{bid}/lists", {"title": clean_title, "revision": rev}
-        ))
+
+        def _op(_b: Any, revision: Optional[int]) -> BoardList:
+            body: dict[str, Any] = {"title": clean_title}
+            if id is not None:
+                body["id"] = id
+            if revision is not None:
+                body["revision"] = revision
+            return self._request("POST", f"/boards/{_encode_id(bid, 'board_id')}/lists", body)["list"]
+
+        return self._write(bid, lambda: self.get_board_revision(bid), _op)
 
     # ---- Cards ----
 
@@ -452,6 +576,10 @@ class JokelboardClient:
         labels: Optional[list[dict[str, Any]]] = None,
         assignees: Optional[list[str]] = None,
         due: Optional[dict[str, str]] = None,
+        due_join: Optional[dict[str, str]] = None,
+        due_depart: Optional[dict[str, str]] = None,
+        card_id: Optional[str] = None,
+        kind: Optional[str] = None,
         checklist: Optional[dict[str, Any]] = None,
         attachments: Optional[list[dict[str, Any]]] = None,
     ) -> dict[str, Any]:
@@ -460,12 +588,15 @@ class JokelboardClient:
         clean_list_id = _require_id(list_id, "list_id")
         clean_title = _require_id(title, "title")
 
-        def _op(board: Board, revision: int) -> dict[str, Any]:
-            lists = (board.get("data") or {}).get("lists", [])
-            if not any(l.get("id") == clean_list_id for l in lists):
+        def _op(board: Optional[Board], revision: Optional[int]) -> dict[str, Any]:
+            lists = ((board or {}).get("data") or {}).get("lists", [])
+            if board is not None and not any(l.get("id") == clean_list_id for l in lists):
                 raise JokelboardConfigurationError(f'List "{clean_list_id}" does not exist on this board.')
-            body: dict[str, Any] = {"listId": clean_list_id, "title": clean_title, "revision": revision}
+            body: dict[str, Any] = {"listId": clean_list_id, "title": clean_title}
+            if revision is not None:
+                body["revision"] = revision
             for key, val in [
+                ("id", card_id), ("kind", kind), ("dueJoin", due_join), ("dueDepart", due_depart),
                 ("categoryId", category_id), ("description", description),
                 ("descriptionMode", description_mode), ("descriptionSize", description_size),
                 ("dateType", date_type), ("labels", labels), ("assignees", assignees),
@@ -473,14 +604,14 @@ class JokelboardClient:
             ]:
                 if val is not None:
                     body[key] = val
-            return self._request("POST", f"/boards/{bid}/cards", body)["card"]
+            return self._request("POST", f"/boards/{_encode_id(bid, 'board_id')}/cards", body)["card"]
 
-        return self._with_revision(bid, _op)
+        return self._write(bid, lambda: self.get_board(bid), _op)
 
     def update_card(self, board_id: Optional[str], card_id: str, fields: dict[str, Any]) -> BoardCard:
         """Simple PATCH — caller supplies revision in *fields* if needed. Use ``patch_card`` for auto-revision."""
         bid = self.resolve_board_id(board_id)
-        return self._request("PATCH", f"/boards/{bid}/cards/{card_id}", fields)["card"]
+        return self._request("PATCH", self._card_path(bid, card_id), fields)["card"]
 
     def patch_card(
         self,
@@ -495,8 +626,14 @@ class JokelboardClient:
         bid = self.resolve_board_id(board_id)
         clean_id = _require_id(card_id, "card_id")
 
-        def _op(board: Board, revision: int) -> BoardCard:
+        def _op(board: Optional[Board], revision: Optional[int]) -> BoardCard:
             if callable(patch):
+                if board is None:
+                    raise JokelboardError(
+                        "api_endpoint_permission_denied",
+                        "The function form of patch_card needs boards.read.",
+                        403,
+                    )
                 match = find_card(board, lambda c, _l: c.get("id") == clean_id)
                 if match is None:
                     raise JokelboardError("card_not_found", f'Card "{clean_id}" not found on board.', 404, None)
@@ -505,11 +642,12 @@ class JokelboardClient:
                 resolved = patch
             if not isinstance(resolved, dict):
                 raise JokelboardConfigurationError("Card patch must resolve to a dict.")
+            body = dict(resolved) if revision is None else {**resolved, "revision": revision}
             return self._request(
-                "PATCH", f"/boards/{bid}/cards/{clean_id}", {**resolved, "revision": revision}
+                "PATCH", f"/boards/{_encode_id(bid, 'board_id')}/cards/{_encode_id(clean_id, 'card_id')}", body
             )["card"]
 
-        return self._with_revision(bid, _op)
+        return self._write(bid, lambda: self.get_board(bid), _op)
 
     # ---- Custom fields ----
 
@@ -553,21 +691,23 @@ class JokelboardClient:
         bid = self.resolve_board_id(board_id)
         clean_dest = _require_id(to_list_id, "to_list_id")
 
-        def _op(board: Board, revision: int) -> None:
-            lists = (board.get("data") or {}).get("lists", [])
-            if not any(l.get("id") == clean_dest for l in lists):
+        def _op(board: Optional[Board], revision: Optional[int]) -> None:
+            lists = ((board or {}).get("data") or {}).get("lists", [])
+            if board is not None and not any(l.get("id") == clean_dest for l in lists):
                 raise JokelboardConfigurationError(f'Destination list "{clean_dest}" does not exist.')
-            body: dict[str, Any] = {"toListId": clean_dest, "revision": revision}
+            body: dict[str, Any] = {"toListId": clean_dest}
+            if revision is not None:
+                body["revision"] = revision
             if position is not None:
                 body["position"] = position
-            self._request("POST", f"/boards/{bid}/cards/{card_id}/move", body)
+            self._request("POST", f"{self._card_path(bid, card_id)}/move", body)
 
-        self._with_revision(bid, _op)
+        self._write(bid, lambda: self.get_board(bid), _op)
 
     def get_card_link(self, board_id: Optional[str], card_id: str) -> str:
         """Return the shareable web URL for a card."""
         bid = self.resolve_board_id(board_id)
-        d = self._request("GET", f"/boards/{bid}/cards/{card_id}/link")
+        d = self._request("GET", f"{self._card_path(bid, card_id)}/link")
         url = (d or {}).get("url")
         if not isinstance(url, str) or not url:
             raise JokelboardError("invalid_response", "Invalid card link response.", None, d)
@@ -587,8 +727,10 @@ class JokelboardClient:
         body: dict[str, Any] = {"text": clean_text}
         if kind is not None:
             body["kind"] = kind
-        self._with_revision(bid, lambda _b, rev: self._request(
-            "POST", f"/boards/{bid}/cards/{card_id}/comments", {**body, "revision": rev}
+        self._write(bid, lambda: self.get_board_revision(bid), lambda _b, rev: self._request(
+            "POST",
+            f"{self._card_path(bid, card_id)}/comments",
+            body if rev is None else {**body, "revision": rev},
         ))
 
     # ---- Vault ----
@@ -596,13 +738,13 @@ class JokelboardClient:
     def get_vault(self, board_id: Optional[str] = None) -> list[VaultEntry]:
         """List all vaulted cards grouped by source list."""
         bid = self.resolve_board_id(board_id)
-        return self._request("GET", f"/boards/{bid}/vault")["vault"]
+        return self._request("GET", f"/boards/{_encode_id(bid, 'board_id')}/vault")["vault"]
 
     def vault_card(self, board_id: Optional[str], card_id: str) -> None:
         """Archive a card into the vault (revision handled automatically)."""
         bid = self.resolve_board_id(board_id)
-        self._with_revision(bid, lambda _b, rev: self._request(
-            "POST", f"/boards/{bid}/cards/{card_id}/vault", {"revision": rev}
+        self._write(bid, lambda: self.get_board_revision(bid), lambda _b, rev: self._request(
+            "POST", f"{self._card_path(bid, card_id)}/vault", {} if rev is None else {"revision": rev}
         ))
 
     def restore_card(
@@ -616,20 +758,22 @@ class JokelboardClient:
         """Restore a vaulted card (revision handled automatically)."""
         bid = self.resolve_board_id(board_id)
 
-        def _op(_b: Board, rev: int) -> None:
-            body: dict[str, Any] = {"revision": rev}
+        def _op(_b: Any, rev: Optional[int]) -> None:
+            body: dict[str, Any] = {}
+            if rev is not None:
+                body["revision"] = rev
             if to_list_id is not None:
                 body["toListId"] = to_list_id
             if position is not None:
                 body["position"] = position
-            self._request("POST", f"/boards/{bid}/cards/{card_id}/restore", body)
+            self._request("POST", f"{self._card_path(bid, card_id)}/restore", body)
 
-        self._with_revision(bid, _op)
+        self._write(bid, lambda: self.get_board_revision(bid), _op)
 
     def purge_card(self, board_id: Optional[str], card_id: str, revision: Optional[int] = None) -> None:
         """Permanently delete a vaulted card. This action is irreversible."""
         bid = self.resolve_board_id(board_id)
-        path = f"/boards/{bid}/vault/{card_id}"
+        path = f"/boards/{_encode_id(bid, 'board_id')}/vault/{_encode_id(card_id, 'card_id')}"
         if revision is not None:
             path += f"?revision={revision}"
         self._request("DELETE", path)
@@ -637,49 +781,95 @@ class JokelboardClient:
     # ---- Board tokens ----
 
     def list_board_tokens(self, board_id: Optional[str]) -> list[Token]:
+        """
+        .. deprecated:: 3.0
+           Jokelboard key management needs a logged-in web session, not an API key.
+        """
         bid = self.resolve_board_id(board_id)
-        return self._request("GET", f"/boards/{bid}/tokens")["tokens"]
+        return self._request("GET", f"/boards/{_encode_id(bid, 'board_id')}/tokens")["tokens"]
 
-    def create_board_token(self, board_id: Optional[str], name: str, type: str) -> Token:
+    def create_board_token(self, board_id: Optional[str], name: str, type: str) -> str:
+        """
+        .. deprecated:: 3.0
+           Jokelboard key management needs a logged-in web session, not an API key.
+        """
         bid = self.resolve_board_id(board_id)
-        return self._request("POST", f"/boards/{bid}/tokens", {"name": name, "type": type})["token"]
+        return self._request("POST", f"/boards/{_encode_id(bid, 'board_id')}/tokens", {"name": name, "type": type})["token"]
 
     def delete_board_token(self, board_id: Optional[str], token_id: str) -> None:
+        """
+        .. deprecated:: 3.0
+           Jokelboard key management needs a logged-in web session, not an API key.
+        """
         bid = self.resolve_board_id(board_id)
-        self._request("DELETE", f"/boards/{bid}/tokens/{token_id}")
+        self._request("DELETE", f"/boards/{_encode_id(bid, 'board_id')}/tokens/{_encode_id(token_id, 'token_id')}")
 
     # ---- Profile tokens ----
 
     def list_profile_tokens(self) -> list[Token]:
+        """
+        .. deprecated:: 3.0
+           Jokelboard key management needs a logged-in web session, not an API key.
+        """
         return self._request("GET", "/me/tokens")["tokens"]
 
-    def create_profile_token(self, name: str) -> Token:
+    def create_profile_token(self, name: str) -> str:
+        """
+        .. deprecated:: 3.0
+           Jokelboard key management needs a logged-in web session, not an API key.
+        """
         return self._request("POST", "/me/tokens", {"name": name, "type": "programmatic"})["token"]
 
     def delete_profile_token(self, token_id: str) -> None:
-        self._request("DELETE", f"/me/tokens/{token_id}")
+        """
+        .. deprecated:: 3.0
+           Jokelboard key management needs a logged-in web session, not an API key.
+        """
+        self._request("DELETE", f"/me/tokens/{_encode_id(token_id, 'token_id')}")
 
     # ---- Org tokens ----
 
     def list_org_tokens(self, org_id: str) -> list[Token]:
-        return self._request("GET", f"/organisations/{org_id}/tokens")["tokens"]
+        """
+        .. deprecated:: 3.0
+           Jokelboard key management needs a logged-in web session, not an API key.
+        """
+        return self._request("GET", f"/organisations/{_encode_id(org_id, 'org_id')}/tokens")["tokens"]
 
-    def create_org_token(self, org_id: str, name: str) -> Token:
-        return self._request("POST", f"/organisations/{org_id}/tokens", {"name": name})["token"]
+    def create_org_token(self, org_id: str, name: str) -> str:
+        """
+        .. deprecated:: 3.0
+           Jokelboard key management needs a logged-in web session, not an API key.
+        """
+        return self._request("POST", f"/organisations/{_encode_id(org_id, 'org_id')}/tokens", {"name": name})["token"]
 
     def delete_org_token(self, org_id: str, token_id: str) -> None:
-        self._request("DELETE", f"/organisations/{org_id}/tokens/{token_id}")
+        """
+        .. deprecated:: 3.0
+           Jokelboard key management needs a logged-in web session, not an API key.
+        """
+        self._request("DELETE", f"/organisations/{_encode_id(org_id, 'org_id')}/tokens/{_encode_id(token_id, 'token_id')}")
 
     def configure_org_bot_token(
-        self, org_id: str, token_id: str, *, name: Optional[str] = None, avatar: Optional[str] = None
-    ) -> Token:
-        """Configure bot identity for an org token."""
+        self, org_id: str, token_id: str, *, name: Optional[str] = _UNSET, avatar: Optional[str] = _UNSET
+    ) -> Optional[dict[str, Any]]:
+        """
+        Configure an org key's bot identity and return it.
+        ``name=None`` removes the identity; ``avatar=None`` removes only the image.
+
+        .. deprecated:: 3.0
+           Jokelboard key management needs a logged-in web session, not an API key.
+        """
         body: dict[str, Any] = {}
-        if name is not None:
+        if name is not _UNSET:
             body["name"] = name
-        if avatar is not None:
+        if avatar is not _UNSET:
             body["avatar"] = avatar
-        return self._request("PATCH", f"/organisations/{org_id}/tokens/{token_id}/bot", body)["token"]
+        path = f"/organisations/{_encode_id(org_id, 'org_id')}/tokens/{_encode_id(token_id, 'token_id')}/bot"
+        return self._request("PATCH", path, body)["bot"]
+
+    def _card_path(self, board_id: str, card_id: str) -> str:
+        return f"/boards/{_encode_id(board_id, 'board_id')}/cards/{_encode_id(card_id, 'card_id')}"
 
 
 # ---- Plugin client ----
@@ -691,11 +881,13 @@ class _PluginClient:
         self._request = request
 
     def get_board(self, board_id: str) -> PluginBoard:
-        return self._request("GET", f"/plugin/boards/{board_id}")["board"]
+        return self._request("GET", f"/plugin/boards/{_encode_id(board_id, 'board_id')}")["board"]
 
     def toggle_checklist_item(self, board_id: str, card_id: str, item_id: str) -> dict[str, Any]:
         return self._request(
-            "POST", f"/plugin/boards/{board_id}/cards/{card_id}/checklist-items/{item_id}/toggle"
+            "POST",
+            f"/plugin/boards/{_encode_id(board_id, 'board_id')}/cards/{_encode_id(card_id, 'card_id')}"
+            f"/checklist-items/{_encode_id(item_id, 'item_id')}/toggle",
         )["item"]
 
     def get_access_level(self) -> Any:

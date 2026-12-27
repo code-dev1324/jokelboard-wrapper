@@ -1,4 +1,4 @@
-import { JokelboardClient, RevisionConflictError } from '@jokelboard/js';
+import { JokelboardClient } from '@yeetgodpro1324/jokelboard-js';
 
 const client = new JokelboardClient({ token: process.env.JOKELBOARD_TOKEN });
 
@@ -21,5 +21,5 @@ await client.updateCard(BOARD_ID, card.id, {
 
 await client.addComment(BOARD_ID, card.id, 'Assigned to the platform team.');
 
-const link = await client.getCardLink(BOARD_ID, card.id);
-console.log(`Card URL: ${link.url}`);
+const url = await client.getCardLink(BOARD_ID, card.id);
+console.log(`Card URL: ${url}`);

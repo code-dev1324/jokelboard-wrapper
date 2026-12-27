@@ -51,8 +51,8 @@ export class RateLimitError extends JokelboardError {
    * @param {unknown} [raw]
    * @param {{ method?: string|null, path?: string|null }} [context]
    */
-  constructor(message, retryAfter, raw, context) {
-    super('rate_limited', message, 429, raw, context);
+  constructor(message, retryAfter, raw, context, code = 'rate_limited') {
+    super(code, message, 429, raw, context);
     this.name = 'RateLimitError';
     this.retryAfter = retryAfter;
   }

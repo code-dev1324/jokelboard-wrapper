@@ -1,6 +1,6 @@
 {
   "name": "@yeetgodpro1324/jokelboard-ts",
-  "version": "1.1.1",
+  "version": "2.0.0",
   "description": "TypeScript client for the Jokelboard API",
   "keywords": [
     "jokelboard",

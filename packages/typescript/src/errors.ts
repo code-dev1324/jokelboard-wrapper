@@ -5,12 +5,10 @@ export type ErrorCode =
   | 'insufficient_scope'
   | 'api_access_blocked'
   | 'plugin_api_access_blocked'
-  | 'board_scope_violation'
-  | 'profile_scope_violation'
-  | 'org_scope_violation'
   | 'plugin_not_supported_for_org_tokens'
   | 'forbidden'
   | 'vault_access_required'
+  | 'api_endpoint_permission_denied'
   | 'not_found'
   | 'list_not_found'
   | 'card_not_found'
@@ -19,9 +17,38 @@ export type ErrorCode =
   | 'revision_conflict'
   | 'list_exists'
   | 'card_exists'
+  | 'card_limit'
+  | 'list_limit'
+  | 'invalid_projection'
+  | 'invalid_list_filter'
+  | 'invalid_images'
+  | 'images_too_large_to_embed'
+  | 'card_rate_limited'
   | 'rate_limited'
+  | 'upgrade_required'
+  | 'too_many_streams'
+  | 'server_restarting'
+  | 'webhook_key_owner_required'
+  | 'invalid_webhook_url'
+  | 'webhook_unsupported_key'
+  | 'webhook_busy'
+  | 'webhooks_unavailable'
+  | 'reauth_required'
+  | 'webhook_limit'
+  | 'payload_too_large'
+  | 'payload_too_complex'
+  | 'content_length_required'
+  | 'unsupported_content_encoding'
+  | 'server_busy'
   | 'invalid_data'
   | 'invalid_card_patch'
+  | 'invalid_card_title'
+  | 'invalid_list_title'
+  | 'card_title_too_long'
+  | 'list_title_too_long'
+  | 'invalid_attachment_url'
+  | 'invalid_chevrons'
+  | 'invalid_filler_style'
   | 'invalid_type'
   | 'name_required'
   | 'name_reserved'
@@ -29,6 +56,9 @@ export type ErrorCode =
   | 'avatar_invalid'
   | 'text_required'
   | 'gone'
+  | 'unknown_sandbox_scenario'
+  | 'unknown_sandbox_persona'
+  | 'sandbox_key_limit'
   | 'http_error'
   | 'network_error'
   | 'request_timeout'
@@ -100,8 +130,8 @@ export class JokelboardConfigurationError extends Error {
 export class RateLimitError extends JokelboardError {
   readonly retryAfter: number;
 
-  constructor(message: string, retryAfter: number, raw?: unknown, context?: ErrorContext) {
-    super('rate_limited', message, 429, raw, context);
+  constructor(message: string, retryAfter: number, raw?: unknown, context?: ErrorContext, code: ErrorCode = 'rate_limited') {
+    super(code, message, 429, raw, context);
     this.name = 'RateLimitError';
     this.retryAfter = retryAfter;
   }

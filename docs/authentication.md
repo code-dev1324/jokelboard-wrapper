@@ -8,6 +8,8 @@ Jokelboard uses bearer tokens with the prefix `jkb_`. There are three token kind
 | `profile` | Your personal boards | User Settings → Security → API Keys |
 | `org` | All boards in an organisation | Organisation admin → API Keys |
 
+To build without a paid plan, mint a free sandbox key (`jkb_sbx_...`) and see [Sandbox](./api-reference.md#sandbox).
+
 Not every kind can reach every API surface — org tokens in particular cannot use the Plugin API. See [Token compatibility](./token-compatibility.md) for the full matrix before picking a token kind.
 
 ## Scopes
@@ -24,7 +26,7 @@ Pass your token when constructing the client:
 
 **TypeScript / JavaScript**
 ```ts
-import { JokelboardClient } from '@jokelboard/typescript';
+import { JokelboardClient } from '@yeetgodpro1324/jokelboard-ts';
 
 const client = new JokelboardClient({ token: process.env.JOKELBOARD_TOKEN! });
 ```

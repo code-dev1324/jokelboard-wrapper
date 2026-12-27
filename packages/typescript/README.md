@@ -33,6 +33,7 @@ const client = new JokelboardClient({
   maxRetries: 3,              // max 429 retry attempts (default: 3)
   maxConflictRetries: 1,      // max revision-conflict retries (default: 1)
   fetchImpl: myFetch,         // custom fetch (useful for testing)
+  headers: {},                // extra request headers
 });
 ```
 
@@ -192,11 +193,14 @@ import type {
 | Method | Returns | Description |
 |--------|---------|-------------|
 | `getMe()` | `Promise<{user, token}>` | Current user and token |
+| `getBoardRevision(boardId?)` | `Promise<object>` | Change probe |
+| `streamEvents(options)` | `{ close() }` | Live change events (Node 22+ or `webSocketImpl`) |
+| `verifyWebhookSignature(secret, header, body)` | `Promise<boolean>` | Standalone function |
 | `listBoards()` | `Promise<BoardSummary[]>` | All accessible boards |
-| `getBoard(boardId?)` | `Promise<Board>` | Full board with data |
+| `getBoard(boardId?, options?)` | `Promise<Board>` | Board with data |
 | `getLists(boardId?)` | `Promise<BoardList[]>` | All lists |
 | `replaceBoard(boardId, data, revision?)` | `Promise<Board>` | Replace board data |
-| `createList(boardId, title)` | `Promise<object>` | Create a list |
+| `createList(boardId, title, options?)` | `Promise<BoardList>` | Create a list |
 | `createCard(boardId, listId, title, opts?)` | `Promise<CreatedCard>` | Create a card |
 | `updateCard(boardId, cardId, fields)` | `Promise<BoardCard>` | Simple PATCH |
 | `patchCard(boardId, cardId, patchOrFn)` | `Promise<BoardCard>` | Revision-safe PATCH |
@@ -218,13 +222,15 @@ import type {
 | `withFreshRevision(boardId, fn, opts?)` | `Promise<unknown>` | Custom revision-safe write |
 | `resolveBoardId(boardId?)` | `string` | Fallback to defaultBoardId |
 | `board(boardId?)` | `BoardClient` | Board-scoped proxy |
-| `listBoardTokens(boardId)` | `Promise<Token[]>` | List board tokens |
-| `createBoardToken(boardId, name, type)` | `Promise<Token>` | Create board token |
-| `deleteBoardToken(boardId, tokenId)` | `Promise<void>` | Delete board token |
-| `listProfileTokens()` | `Promise<Token[]>` | List profile tokens |
-| `createProfileToken(name)` | `Promise<Token>` | Create profile token |
-| `deleteProfileToken(tokenId)` | `Promise<void>` | Delete profile token |
-| `listOrgTokens(orgId)` | `Promise<Token[]>` | List org tokens |
-| `createOrgToken(orgId, name)` | `Promise<Token>` | Create org token |
-| `deleteOrgToken(orgId, tokenId)` | `Promise<void>` | Delete org token |
-| `configureOrgBotToken(orgId, tokenId, cfg)` | `Promise<Token>` | Set bot name/avatar |
+| `listBoardTokens(boardId)` | `Promise<Token[]>` | List board tokens (deprecated) |
+| `createBoardToken(boardId, name, type)` | `Promise<string>` | Create board token (deprecated) |
+| `deleteBoardToken(boardId, tokenId)` | `Promise<void>` | Delete board token (deprecated) |
+| `listProfileTokens()` | `Promise<Token[]>` | List profile tokens (deprecated) |
+| `createProfileToken(name)` | `Promise<string>` | Create profile token (deprecated) |
+| `deleteProfileToken(tokenId)` | `Promise<void>` | Delete profile token (deprecated) |
+| `listOrgTokens(orgId)` | `Promise<Token[]>` | List org tokens (deprecated) |
+| `createOrgToken(orgId, name)` | `Promise<string>` | Create org token (deprecated) |
+| `deleteOrgToken(orgId, tokenId)` | `Promise<void>` | Delete org token (deprecated) |
+| `configureOrgBotToken(orgId, tokenId, cfg)` | `Promise<Token['bot']>` | Set bot name/avatar (deprecated) |
+
+Events, webhooks, the Sandbox API, restricted organisation keys and the token-method caveat are covered in the [API reference](../../docs/api-reference.md).

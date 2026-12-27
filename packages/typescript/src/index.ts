@@ -1,4 +1,5 @@
-export { JokelboardClient, BoardClient, findCard } from './client.js';
+export { JokelboardClient, BoardClient, findCard, SANDBOX_BASE_URL } from './client.js';
+export { verifyWebhookSignature } from './webhooks.js';
 export { JokelboardError, JokelboardConfigurationError, RateLimitError, RevisionConflictError } from './errors.js';
 export type { ErrorCode, ErrorContext, ErrorJSON } from './errors.js';
 export type {
@@ -9,7 +10,19 @@ export type {
   BoardClientInterface,
   BoardData,
   BoardList,
+  BoardChangedEvent,
+  BoardProjection,
+  BoardRevision,
   BoardSummary,
+  CardImage,
+  CreateListOptions,
+  EventStream,
+  EventStreamOptions,
+  GetBoardOptions,
+  ImageMode,
+  MeResponse,
+  Organisation,
+  ReactionEmoji,
   BotConfig,
   CardLink,
   CardMatch,
