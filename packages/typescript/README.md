@@ -222,15 +222,15 @@ import type {
 | `withFreshRevision(boardId, fn, opts?)` | `Promise<unknown>` | Custom revision-safe write |
 | `resolveBoardId(boardId?)` | `string` | Fallback to defaultBoardId |
 | `board(boardId?)` | `BoardClient` | Board-scoped proxy |
-| `listBoardTokens(boardId)` | `Promise<Token[]>` | List board tokens |
-| `createBoardToken(boardId, name, type)` | `Promise<Token>` | Create board token |
-| `deleteBoardToken(boardId, tokenId)` | `Promise<void>` | Delete board token |
-| `listProfileTokens()` | `Promise<Token[]>` | List profile tokens |
-| `createProfileToken(name)` | `Promise<Token>` | Create profile token |
-| `deleteProfileToken(tokenId)` | `Promise<void>` | Delete profile token |
-| `listOrgTokens(orgId)` | `Promise<Token[]>` | List org tokens |
-| `createOrgToken(orgId, name)` | `Promise<Token>` | Create org token |
-| `deleteOrgToken(orgId, tokenId)` | `Promise<void>` | Delete org token |
-| `configureOrgBotToken(orgId, tokenId, cfg)` | `Promise<Token['bot']>` | Set bot name/avatar |
+| `listBoardTokens(boardId)` | `Promise<Token[]>` | List board tokens (deprecated) |
+| `createBoardToken(boardId, name, type)` | `Promise<string>` | Create board token (deprecated) |
+| `deleteBoardToken(boardId, tokenId)` | `Promise<void>` | Delete board token (deprecated) |
+| `listProfileTokens()` | `Promise<Token[]>` | List profile tokens (deprecated) |
+| `createProfileToken(name)` | `Promise<string>` | Create profile token (deprecated) |
+| `deleteProfileToken(tokenId)` | `Promise<void>` | Delete profile token (deprecated) |
+| `listOrgTokens(orgId)` | `Promise<Token[]>` | List org tokens (deprecated) |
+| `createOrgToken(orgId, name)` | `Promise<string>` | Create org token (deprecated) |
+| `deleteOrgToken(orgId, tokenId)` | `Promise<void>` | Delete org token (deprecated) |
+| `configureOrgBotToken(orgId, tokenId, cfg)` | `Promise<Token['bot']>` | Set bot name/avatar (deprecated) |
 
 Events, webhooks, the Sandbox API, restricted organisation keys and the token-method caveat are covered in the [API reference](../../docs/api-reference.md).

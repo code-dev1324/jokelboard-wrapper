@@ -935,19 +935,28 @@ export class JokelboardClient {
 
   // ---- Board tokens ----
 
-  /** @param {string} boardId @returns {Promise<object[]>} */
+  /**
+   * @param {string} boardId @returns {Promise<object[]>}
+   * @deprecated Jokelboard key management needs a logged-in web session, not an API key.
+   */
   async listBoardTokens(boardId) {
     const id = this.resolveBoardId(boardId);
     return (await this._request('GET', `/boards/${encodeId(id, 'boardId')}/tokens`)).tokens;
   }
 
-  /** @param {string} boardId @param {string} name @param {string} type @returns {Promise<object>} */
+  /**
+   * @param {string} boardId @param {string} name @param {string} type @returns {Promise<string>} the new key secret, shown once
+   * @deprecated Jokelboard key management needs a logged-in web session, not an API key.
+   */
   async createBoardToken(boardId, name, type) {
     const id = this.resolveBoardId(boardId);
     return (await this._request('POST', `/boards/${encodeId(id, 'boardId')}/tokens`, { name, type })).token;
   }
 
-  /** @param {string} boardId @param {string} tokenId @returns {Promise<void>} */
+  /**
+   * @param {string} boardId @param {string} tokenId @returns {Promise<void>}
+   * @deprecated Jokelboard key management needs a logged-in web session, not an API key.
+   */
   deleteBoardToken(boardId, tokenId) {
     const id = this.resolveBoardId(boardId);
     return this._request('DELETE', `/boards/${encodeId(id, 'boardId')}/tokens/${encodeId(tokenId, 'tokenId')}`);
@@ -955,34 +964,52 @@ export class JokelboardClient {
 
   // ---- Profile tokens ----
 
-  /** @returns {Promise<object[]>} */
+  /**
+   * @returns {Promise<object[]>}
+   * @deprecated Jokelboard key management needs a logged-in web session, not an API key.
+   */
   async listProfileTokens() {
     return (await this._request('GET', '/me/tokens')).tokens;
   }
 
-  /** @param {string} name @returns {Promise<object>} */
+  /**
+   * @param {string} name @returns {Promise<string>} the new key secret, shown once
+   * @deprecated Jokelboard key management needs a logged-in web session, not an API key.
+   */
   async createProfileToken(name) {
     return (await this._request('POST', '/me/tokens', { name, type: 'programmatic' })).token;
   }
 
-  /** @param {string} tokenId @returns {Promise<void>} */
+  /**
+   * @param {string} tokenId @returns {Promise<void>}
+   * @deprecated Jokelboard key management needs a logged-in web session, not an API key.
+   */
   deleteProfileToken(tokenId) {
     return this._request('DELETE', `/me/tokens/${encodeId(tokenId, 'tokenId')}`);
   }
 
   // ---- Org tokens ----
 
-  /** @param {string} orgId @returns {Promise<object[]>} */
+  /**
+   * @param {string} orgId @returns {Promise<object[]>}
+   * @deprecated Jokelboard key management needs a logged-in web session, not an API key.
+   */
   async listOrgTokens(orgId) {
     return (await this._request('GET', `/organisations/${encodeId(orgId, 'orgId')}/tokens`)).tokens;
   }
 
-  /** @param {string} orgId @param {string} name @returns {Promise<object>} */
+  /**
+   * @param {string} orgId @param {string} name @returns {Promise<string>} the new key secret, shown once
+   * @deprecated Jokelboard key management needs a logged-in web session, not an API key.
+   */
   async createOrgToken(orgId, name) {
     return (await this._request('POST', `/organisations/${encodeId(orgId, 'orgId')}/tokens`, { name })).token;
   }
 
-  /** @param {string} orgId @param {string} tokenId @returns {Promise<void>} */
+  /**
+   * @param {string} orgId @param {string} tokenId @returns {Promise<void>}
+   * @deprecated Jokelboard key management needs a logged-in web session, not an API key.
+   */
   deleteOrgToken(orgId, tokenId) {
     return this._request('DELETE', `/organisations/${encodeId(orgId, 'orgId')}/tokens/${encodeId(tokenId, 'tokenId')}`);
   }
@@ -992,6 +1019,7 @@ export class JokelboardClient {
    * @param {string} tokenId
    * @param {{name?: string|null, avatar?: string|null}} config
    * @returns {Promise<{name: string, avatarUrl: string|null} | null>} the bot identity
+   * @deprecated Jokelboard key management needs a logged-in web session, not an API key.
    */
   async configureOrgBotToken(orgId, tokenId, config) {
     return (await this._request(

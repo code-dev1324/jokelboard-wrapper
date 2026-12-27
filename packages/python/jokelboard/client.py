@@ -781,37 +781,73 @@ class JokelboardClient:
     # ---- Board tokens ----
 
     def list_board_tokens(self, board_id: Optional[str]) -> list[Token]:
+        """
+        .. deprecated:: 3.0
+           Jokelboard key management needs a logged-in web session, not an API key.
+        """
         bid = self.resolve_board_id(board_id)
         return self._request("GET", f"/boards/{_encode_id(bid, 'board_id')}/tokens")["tokens"]
 
-    def create_board_token(self, board_id: Optional[str], name: str, type: str) -> Token:
+    def create_board_token(self, board_id: Optional[str], name: str, type: str) -> str:
+        """
+        .. deprecated:: 3.0
+           Jokelboard key management needs a logged-in web session, not an API key.
+        """
         bid = self.resolve_board_id(board_id)
         return self._request("POST", f"/boards/{_encode_id(bid, 'board_id')}/tokens", {"name": name, "type": type})["token"]
 
     def delete_board_token(self, board_id: Optional[str], token_id: str) -> None:
+        """
+        .. deprecated:: 3.0
+           Jokelboard key management needs a logged-in web session, not an API key.
+        """
         bid = self.resolve_board_id(board_id)
         self._request("DELETE", f"/boards/{_encode_id(bid, 'board_id')}/tokens/{_encode_id(token_id, 'token_id')}")
 
     # ---- Profile tokens ----
 
     def list_profile_tokens(self) -> list[Token]:
+        """
+        .. deprecated:: 3.0
+           Jokelboard key management needs a logged-in web session, not an API key.
+        """
         return self._request("GET", "/me/tokens")["tokens"]
 
-    def create_profile_token(self, name: str) -> Token:
+    def create_profile_token(self, name: str) -> str:
+        """
+        .. deprecated:: 3.0
+           Jokelboard key management needs a logged-in web session, not an API key.
+        """
         return self._request("POST", "/me/tokens", {"name": name, "type": "programmatic"})["token"]
 
     def delete_profile_token(self, token_id: str) -> None:
+        """
+        .. deprecated:: 3.0
+           Jokelboard key management needs a logged-in web session, not an API key.
+        """
         self._request("DELETE", f"/me/tokens/{_encode_id(token_id, 'token_id')}")
 
     # ---- Org tokens ----
 
     def list_org_tokens(self, org_id: str) -> list[Token]:
+        """
+        .. deprecated:: 3.0
+           Jokelboard key management needs a logged-in web session, not an API key.
+        """
         return self._request("GET", f"/organisations/{_encode_id(org_id, 'org_id')}/tokens")["tokens"]
 
-    def create_org_token(self, org_id: str, name: str) -> Token:
+    def create_org_token(self, org_id: str, name: str) -> str:
+        """
+        .. deprecated:: 3.0
+           Jokelboard key management needs a logged-in web session, not an API key.
+        """
         return self._request("POST", f"/organisations/{_encode_id(org_id, 'org_id')}/tokens", {"name": name})["token"]
 
     def delete_org_token(self, org_id: str, token_id: str) -> None:
+        """
+        .. deprecated:: 3.0
+           Jokelboard key management needs a logged-in web session, not an API key.
+        """
         self._request("DELETE", f"/organisations/{_encode_id(org_id, 'org_id')}/tokens/{_encode_id(token_id, 'token_id')}")
 
     def configure_org_bot_token(
@@ -820,6 +856,9 @@ class JokelboardClient:
         """
         Configure an org key's bot identity and return it.
         ``name=None`` removes the identity; ``avatar=None`` removes only the image.
+
+        .. deprecated:: 3.0
+           Jokelboard key management needs a logged-in web session, not an API key.
         """
         body: dict[str, Any] = {}
         if name is not _UNSET:

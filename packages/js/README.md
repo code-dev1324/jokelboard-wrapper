@@ -207,15 +207,15 @@ try {
 | `withFreshRevision(boardId, fn, opts?)` | `Promise<any>` | Custom revision-safe write |
 | `resolveBoardId(boardId?)` | `string` | Resolve with defaultBoardId fallback |
 | `board(boardId?)` | `BoardClient` | Board-scoped proxy |
-| `listBoardTokens(boardId)` | `Promise<object[]>` | List board tokens |
-| `createBoardToken(boardId, name, type)` | `Promise<object>` | Create board token |
-| `deleteBoardToken(boardId, tokenId)` | `Promise<void>` | Delete board token |
-| `listProfileTokens()` | `Promise<object[]>` | List profile tokens |
-| `createProfileToken(name)` | `Promise<object>` | Create profile token |
-| `deleteProfileToken(tokenId)` | `Promise<void>` | Delete profile token |
-| `listOrgTokens(orgId)` | `Promise<object[]>` | List org tokens |
-| `createOrgToken(orgId, name)` | `Promise<object>` | Create org token |
-| `deleteOrgToken(orgId, tokenId)` | `Promise<void>` | Delete org token |
-| `configureOrgBotToken(orgId, tokenId, config)` | `Promise<object\|null>` | Set bot name/avatar |
+| `listBoardTokens(boardId)` | `Promise<object[]>` | List board tokens (deprecated) |
+| `createBoardToken(boardId, name, type)` | `Promise<string>` | Create board token (deprecated) |
+| `deleteBoardToken(boardId, tokenId)` | `Promise<void>` | Delete board token (deprecated) |
+| `listProfileTokens()` | `Promise<object[]>` | List profile tokens (deprecated) |
+| `createProfileToken(name)` | `Promise<string>` | Create profile token (deprecated) |
+| `deleteProfileToken(tokenId)` | `Promise<void>` | Delete profile token (deprecated) |
+| `listOrgTokens(orgId)` | `Promise<object[]>` | List org tokens (deprecated) |
+| `createOrgToken(orgId, name)` | `Promise<string>` | Create org token (deprecated) |
+| `deleteOrgToken(orgId, tokenId)` | `Promise<void>` | Delete org token (deprecated) |
+| `configureOrgBotToken(orgId, tokenId, config)` | `Promise<object\|null>` | Set bot name/avatar (deprecated) |
 
 Events, webhooks, the Sandbox API, restricted organisation keys and the token-method caveat are covered in the [API reference](../../docs/api-reference.md).

@@ -15,6 +15,11 @@ All notable changes to packages in this monorepo are documented here.
 - `configureOrgBotToken` / `configure_org_bot_token` returns the bot identity, which is what the API sends
 - TS `Token.bot` is `{ name, avatarUrl }`; `BoardCard.image.data` is optional
 
+- `createBoardToken`, `createProfileToken` and `createOrgToken` are typed as returning the secret string, which is what the API documents
+
+### Deprecated
+- All `*Token` / `*Tokens` methods and `configureOrgBotToken`: the API says key management needs a web session
+
 ### Added
 - `streamEvents` / `stream_events` and `verifyWebhookSignature` / `verify_webhook_signature`
 - `getBoardRevision`; `getBoard` filters (`projection`, `listId`, `lists`, `images`)

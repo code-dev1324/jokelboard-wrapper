@@ -465,7 +465,7 @@ Webhooks are configured in the Jokelboard web UI (the API notes they are still r
 
 ## Tokens
 
-> **These methods are unlikely to work with an API key.** Jokelboard's key-management endpoints authenticate with a logged-in web session (cookie and CSRF token), not a bearer token, and the profile and organisation ones live under `/api/...`, not `/api/v1/...`. Manage keys, bots and endpoint permissions in the web UI. The methods are kept for backwards compatibility.
+> **These methods are unlikely to work with an API key.** Jokelboard's key-management endpoints authenticate with a logged-in web session (cookie and CSRF token), not a bearer token, and the profile and organisation ones live under `/api/...`, not `/api/v1/...`. Manage keys, bots and endpoint permissions in the web UI. The methods are **deprecated**, kept for backwards compatibility, and may be removed in the next major version. The `create*` methods return the key secret as a string.
 
 ### Board tokens
 - `listBoardTokens(boardId)` / `list_board_tokens(board_id)`
