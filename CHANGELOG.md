@@ -4,6 +4,33 @@ All notable changes to packages in this monorepo are documented here.
 
 ---
 
+## 2026-12-27 — sync with the Jokelboard API of 1 December 2026
+
+`@yeetgodpro1324/jokelboard-ts` 2.0.0, `@yeetgodpro1324/jokelboard-js` 2.0.0, `jokelboard` (Python) 3.0.0
+
+### Breaking
+- `createList` / `create_list` returns the list, not the whole reply
+- JS `createCard` returns the card, not the whole reply (matches TS and Python)
+- `getMe()` may return `organisation` instead of `user` (TS type is now the `MeResponse` union)
+- `configureOrgBotToken` / `configure_org_bot_token` returns the bot identity, which is what the API sends
+- TS `Token.bot` is `{ name, avatarUrl }`; `BoardCard.image.data` is optional
+
+### Added
+- `streamEvents` / `stream_events` and `verifyWebhookSignature` / `verify_webhook_signature`
+- `getBoardRevision`; `getBoard` filters (`projection`, `listId`, `lists`, `images`)
+- `headers` option and `SANDBOX_BASE_URL`
+- Title/filler card fields, comment reactions, list `sort`, endpoint permissions, new error codes
+- `createList` custom `id`; Python `create_card` gains `card_id`, `kind`, `due_join`, `due_depart`
+
+### Fixed
+- `getMe()` threw for organisation keys (TS/JS)
+- Keys that can write but not read a board can now write (without a revision guard)
+- `RateLimitError.code` keeps `card_rate_limited`; `503 server_busy` is retried
+- Python percent-encodes ids in URLs and can send `name=None` to remove a bot
+- Examples: card links are strings, and package names match `package.json`
+
+---
+
 ## jokelboard (Python)
 
 ### 2.0.0

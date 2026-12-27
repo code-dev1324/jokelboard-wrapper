@@ -5,7 +5,11 @@ export type DescriptionMode = 'plain' | 'markdown' | 'fields';
 export type DescriptionSize = 'small' | 'normal' | 'large';
 export type DateType = 'due' | 'static' | 'employee';
 export type CommentKind = 'comment' | 'docucomment';
-export type FieldPresetType = 'checkbox' | 'text';
+/** `checkbox` and `text` are documented by the API. Newer field types pass through as strings. */
+export type FieldPresetType = 'checkbox' | 'text' | (string & {});
+export type BoardProjection = 'full' | 'cards';
+export type ImageMode = 'embed' | 'refs';
+export type ReactionEmoji = '👍' | '🎉' | '👀' | '✅' | '🚀' | '🔥';
 
 export interface Label {
   id?: string;
@@ -46,11 +50,27 @@ export interface Comment {
   text: string;
   ts: number;
   kind?: CommentKind;
+  /** Read-only: an API key cannot add or remove reactions. */
+  reactions?: Partial<Record<ReactionEmoji, string[]>>;
+}
+
+/** `data` is present when the board embeds covers; otherwise the cover is a reference (`mediaId`). */
+export interface CardImage {
+  data?: string;
+  mediaId?: string;
+  mime?: string;
+  w: number;
+  h: number;
+  bytes: number;
 }
 
 export interface BoardCard {
   id: string;
-  kind?: string;
+  kind?: 'filler' | 'title' | (string & {});
+  /** Title cards only; omitted means shown. */
+  chevrons?: boolean;
+  /** Filler cards only; omitted means `text`. */
+  fillerStyle?: 'line' | 'text';
   ticket?: string;
   createdAt?: number;
   title: string;
@@ -69,7 +89,7 @@ export interface BoardCard {
   dateType?: DateType;
   dueJoin?: { iso: string } | null;
   dueDepart?: { iso: string } | null;
-  image?: { data: string; w: number; h: number; bytes: number } | null;
+  image?: CardImage | null;
   components?: Record<string, boolean>;
   vaultedAt?: number;
   vaultedBy?: string | null;
@@ -80,6 +100,8 @@ export interface BoardList {
   title: string;
   cards: BoardCard[];
   vaultedCards?: BoardCard[];
+  /** Display order only; absent means unsorted. */
+  sort?: 'newest' | 'oldest' | 'alpha';
 }
 
 export interface BoardData {
@@ -112,6 +134,14 @@ export interface BoardSummary {
 
 export interface Board extends BoardSummary {
   data: BoardData;
+  /** How a `full` read carries cover images. */
+  images?: ImageMode;
+}
+
+export interface BoardRevision {
+  id: string;
+  revision: number;
+  updated_at: number;
 }
 
 export interface Token {
@@ -125,8 +155,20 @@ export interface Token {
   createdBySub: string | null;
   created_at: number;
   last_used_at: number | null;
-  bot: { name?: string; picture?: string } | null;
+  bot: { name: string; avatarUrl: string | null } | null;
+  /** Organisation keys only: `null` means unrestricted. */
+  endpointPermissions?: string[] | null;
 }
+
+export interface Organisation {
+  id: string;
+  name: string;
+}
+
+/** Board and profile keys return `user`; organisation keys return `organisation` instead. */
+export type MeResponse =
+  | { user: MeUser; organisation?: undefined; token: Token }
+  | { organisation: Organisation; user?: undefined; token: Token };
 
 export interface MeUser {
   sub: string;
@@ -196,10 +238,14 @@ export interface CreateCardOptions {
   description?: string;
   descriptionMode?: DescriptionMode;
   descriptionSize?: DescriptionSize;
+  id?: string;
+  kind?: 'filler';
   dateType?: DateType;
   labels?: Label[];
   assignees?: string[];
-  due?: { iso: string };
+  due?: { iso: string } | null;
+  dueJoin?: { iso: string } | null;
+  dueDepart?: { iso: string } | null;
   checklist?: Checklist;
   attachments?: Attachment[];
 }
@@ -219,6 +265,44 @@ export interface UpdateCardFields {
   dueDepart?: { iso: string } | null;
   checklist?: Checklist;
   attachments?: Attachment[];
+}
+
+export interface GetBoardOptions {
+  /** `cards` drops comments, attachments, covers, vaulted cards and presets. */
+  projection?: BoardProjection;
+  /** Do not combine with `lists`. */
+  listId?: string;
+  lists?: string[];
+  images?: ImageMode;
+}
+
+export interface CreateListOptions {
+  id?: string;
+}
+
+export interface BoardChangedEvent {
+  id: string;
+  type: 'board.changed';
+  boardId: string;
+  revision: number;
+  at: number;
+}
+
+export interface EventStreamOptions {
+  onEvent(event: BoardChangedEvent): void;
+  /** Runs after every (re)connect. Nothing is replayed, so re-check board revisions here. */
+  onOpen?(): void;
+  onError?(error: Error): void;
+  /** Runs once, when the stream stops for good. */
+  onClose?(code: number): void;
+  /** Defaults to `globalThis.WebSocket` (Node 22+). On older Node pass the `ws` package. */
+  webSocketImpl?: unknown;
+  /** First reconnect delay in ms (default 1000), doubling up to 60s. */
+  reconnectDelay?: number;
+}
+
+export interface EventStream {
+  close(): void;
 }
 
 export interface AddCommentOptions {
@@ -261,12 +345,14 @@ export interface ClientOptions {
   maxRetries?: number;
   maxConflictRetries?: number;
   fetchImpl?: typeof fetch | null;
+  /** Extra request headers, e.g. `X-Sandbox-Persona`. `Authorization` cannot be overridden. */
+  headers?: Record<string, string>;
 }
 
 // Structural interface for BoardClient (avoids circular import in types file)
 export interface BoardClientInterface {
   readonly id: string;
-  get(): Promise<Board>;
+  get(options?: GetBoardOptions): Promise<Board>;
   replace(boardData: BoardData, revision?: number): Promise<Board>;
   withFreshRevision(
     operation: (ctx: WithFreshRevisionContext) => Promise<unknown>,

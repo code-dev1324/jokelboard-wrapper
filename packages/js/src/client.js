@@ -1,6 +1,8 @@
 import { JokelboardError, JokelboardConfigurationError, RateLimitError, RevisionConflictError } from './errors.js';
+import { openEventStream } from './events.js';
 
 const DEFAULT_BASE_URL = 'https://api.jokelboard.com/api/v1';
+export const SANDBOX_BASE_URL = 'https://api.jokelboard.com/api/sandbox/v1';
 const DEFAULT_TIMEOUT = 10_000;
 const DEFAULT_MAX_RETRIES = 3;
 const DEFAULT_MAX_CONFLICT_RETRIES = 1;
@@ -57,6 +59,34 @@ function requireId(value, name) {
  */
 function encodeId(value, name) {
   return encodeURIComponent(requireId(value, name));
+}
+
+/** A key may be allowed to write a board it cannot read (org endpoint permissions). */
+function isReadDenied(err) {
+  if (!(err instanceof JokelboardError)) return false;
+  const permission = err.raw?.permission;
+  return err.code === 'api_endpoint_permission_denied' && (!permission || permission === 'boards.read');
+}
+
+/**
+ * @param {{projection?: 'full'|'cards', listId?: string, lists?: string[], images?: 'embed'|'refs'}} options
+ * @returns {string}
+ */
+function boardQuery(options) {
+  if (options.listId !== undefined && options.lists !== undefined) {
+    throw new JokelboardConfigurationError('Pass listId or lists, not both.');
+  }
+  const params = [];
+  if (options.projection) params.push(`projection=${encodeURIComponent(options.projection)}`);
+  if (options.listId !== undefined) params.push(`listId=${encodeId(options.listId, 'listId')}`);
+  if (options.lists !== undefined) {
+    if (!Array.isArray(options.lists) || options.lists.length === 0) {
+      throw new JokelboardConfigurationError('lists must be a non-empty array.');
+    }
+    params.push(`lists=${options.lists.map(l => encodeId(l, 'lists')).join(',')}`);
+  }
+  if (options.images) params.push(`images=${encodeURIComponent(options.images)}`);
+  return params.length ? `?${params.join('&')}` : '';
 }
 
 /**
@@ -117,7 +147,7 @@ class BoardClient {
     this.id = boardId;
 
     this.lists = Object.freeze({
-      create: (title) => api.createList(boardId, title),
+      create: (title, options) => api.createList(boardId, title, options),
     });
 
     this.cards = Object.freeze({
@@ -160,7 +190,9 @@ class BoardClient {
   /** @returns {Promise<object[]>} */
   getLists() { return this._api.getLists(this.id); }
 
-  get() { return this._api.getBoard(this.id); }
+  get(options) { return this._api.getBoard(this.id, options); }
+
+  getRevision() { return this._api.getBoardRevision(this.id); }
 
   /**
    * @param {object} boardData
@@ -192,6 +224,7 @@ export class JokelboardClient {
    * @param {number} [options.maxRetries] - Max 429 retry attempts (default: 3)
    * @param {number} [options.maxConflictRetries] - Max revision-conflict retries (default: 1)
    * @param {typeof fetch} [options.fetchImpl] - Custom fetch implementation (for testing)
+   * @param {Record<string, string>} [options.headers] - Extra request headers; cannot override Authorization
    */
   constructor({
     token,
@@ -202,6 +235,7 @@ export class JokelboardClient {
     maxRetries = DEFAULT_MAX_RETRIES,
     maxConflictRetries = DEFAULT_MAX_CONFLICT_RETRIES,
     fetchImpl = null,
+    headers = {},
   }) {
     const t = requireId(token, 'token');
     if (!t.startsWith('jkb_') || t.length > 256 || /\s/.test(t)) {
@@ -222,6 +256,9 @@ export class JokelboardClient {
       throw new JokelboardConfigurationError('No fetch() available. Pass fetchImpl or use Node 18+.');
     }
 
+    this._headers = Object.fromEntries(
+      Object.entries(headers ?? {}).filter(([k]) => k.toLowerCase() !== 'authorization'),
+    );
     this._baseUrl = normaliseBaseUrl(baseUrl);
     this._timeout = Number.isFinite(timeout) ? Math.max(1, timeout) : DEFAULT_TIMEOUT;
     this._retryOnRateLimit = retryOnRateLimit !== false;
@@ -242,12 +279,13 @@ export class JokelboardClient {
 
     this.boards = Object.freeze({
       list: () => this.listBoards(),
-      get: (boardId) => this.getBoard(boardId),
+      get: (boardId, options) => this.getBoard(boardId, options),
+      revision: (boardId) => this.getBoardRevision(boardId),
       replace: (boardId, data, revision) => this.replaceBoard(boardId, data, revision),
     });
 
     this.lists = Object.freeze({
-      create: (boardId, title) => this.createList(boardId, title),
+      create: (boardId, title, options) => this.createList(boardId, title, options),
     });
 
     this.cards = Object.freeze({
@@ -288,6 +326,7 @@ export class JokelboardClient {
       res = await this._fetch(`${this._baseUrl}${path}`, {
         method,
         headers: {
+          ...this._headers,
           Accept: 'application/json',
           Authorization: `Bearer ${this._token}`,
           ...(hasBody ? { 'Content-Type': 'application/json' } : {}),
@@ -313,13 +352,16 @@ export class JokelboardClient {
 
     if (res.ok) return data;
 
-    if (res.status === 429) {
+    const serverBusy = res.status === 503 && data?.error === 'server_busy';
+    if (res.status === 429 || serverBusy) {
       const retryAfter = data?.retryAfter ?? (Number(res.headers.get('retry-after')) || 1);
       if (this._retryOnRateLimit && attempt < this._maxRetries) {
         await sleep(retryAfter * 1000);
         return this._request(method, path, body, attempt + 1);
       }
-      throw new RateLimitError(data?.message ?? 'Rate limit exceeded.', retryAfter, redacted, ctx);
+      if (!serverBusy) {
+        throw new RateLimitError(data?.message ?? 'Rate limit exceeded.', retryAfter, redacted, ctx, data?.error ?? 'rate_limited');
+      }
     }
 
     if (res.status === 409 && data?.error === 'revision_conflict') {
@@ -358,11 +400,7 @@ export class JokelboardClient {
    * @returns {Promise<any>}
    */
   _withRevision(boardId, operation) {
-    if (!this._writeTails.has(boardId)) {
-      this._writeTails.set(boardId, Promise.resolve());
-    }
-
-    const result = this._writeTails.get(boardId).then(async () => {
+    return this._enqueue(boardId, async () => {
       for (let attempt = 0; attempt <= this._maxConflictRetries; attempt++) {
         const board = await this.getBoard(boardId);
         if (board.revision == null) {
@@ -376,7 +414,40 @@ export class JokelboardClient {
         }
       }
     });
+  }
 
+  /**
+   * Like _withRevision, but for writes that can proceed unguarded when the key
+   * is allowed to write but not to read the board.
+   * @param {string} boardId
+   * @param {() => Promise<object>} load
+   * @param {(board: object|null, revision: number|undefined) => Promise<any>} operation
+   * @returns {Promise<any>}
+   */
+  _write(boardId, load, operation) {
+    return this._enqueue(boardId, async () => {
+      for (let attempt = 0; ; attempt++) {
+        let current = null;
+        try {
+          current = await load();
+        } catch (err) {
+          if (!isReadDenied(err)) throw err;
+        }
+        if (current && current.revision == null) {
+          throw new JokelboardError('invalid_response', 'Board response missing revision.', null, current);
+        }
+        try {
+          return await operation(current?.data ? current : null, current?.revision);
+        } catch (err) {
+          if (current && err instanceof RevisionConflictError && attempt < this._maxConflictRetries) continue;
+          throw err;
+        }
+      }
+    });
+  }
+
+  _enqueue(boardId, task) {
+    const result = (this._writeTails.get(boardId) ?? Promise.resolve()).then(task);
     this._writeTails.set(boardId, result.catch(() => {}));
     return result;
   }
@@ -426,10 +497,13 @@ export class JokelboardClient {
 
   // ---- Me ----
 
-  /** @returns {Promise<{user: object, token: object}>} */
+  /**
+   * Board and profile keys return `user`; organisation keys return `organisation` instead.
+   * @returns {Promise<{user?: object, organisation?: {id: string, name: string}, token: object}>}
+   */
   async getMe() {
     const d = await this._request('GET', '/me');
-    if (!d?.user || !d?.token) {
+    if (!(d?.user || d?.organisation) || !d?.token) {
       throw new JokelboardError('invalid_response', 'Invalid identity response.', null, d);
     }
     return d;
@@ -448,15 +522,51 @@ export class JokelboardClient {
 
   /**
    * @param {string} [boardId] - Defaults to defaultBoardId
+   * @param {{projection?: 'full'|'cards', listId?: string, lists?: string[], images?: 'embed'|'refs'}} [options]
    * @returns {Promise<object>}
    */
-  async getBoard(boardId) {
+  async getBoard(boardId, options = {}) {
     const id = this.resolveBoardId(boardId);
-    const d = await this._request('GET', `/boards/${encodeId(id, 'boardId')}`);
+    const d = await this._request('GET', `/boards/${encodeId(id, 'boardId')}${boardQuery(options)}`);
     if (!d?.board?.data || !Array.isArray(d.board.data.lists)) {
       throw new JokelboardError('invalid_response', 'Invalid board response.', null, d);
     }
     return d.board;
+  }
+
+  /**
+   * Cheap change probe: identity and current revision only.
+   * @param {string} [boardId]
+   * @returns {Promise<{id: string, revision: number, updated_at: number}>}
+   */
+  async getBoardRevision(boardId) {
+    const id = this.resolveBoardId(boardId);
+    const d = await this._request('GET', `/boards/${encodeId(id, 'boardId')}/revision`);
+    if (typeof d?.revision !== 'number') {
+      throw new JokelboardError('invalid_response', 'Invalid board revision response.', null, d);
+    }
+    return d;
+  }
+
+  /**
+   * Listens for `board.changed` events over a WebSocket, reconnecting automatically.
+   * @param {object} options
+   * @param {(event: object) => void} options.onEvent
+   * @param {() => void} [options.onOpen] - After every (re)connect; nothing is replayed
+   * @param {(error: Error) => void} [options.onError]
+   * @param {(code: number) => void} [options.onClose] - Once, when the stream stops for good
+   * @param {Function} [options.webSocketImpl] - Defaults to globalThis.WebSocket (Node 22+)
+   * @param {number} [options.reconnectDelay] - First delay in ms (default 1000)
+   * @returns {{ close(): void }}
+   */
+  streamEvents(options) {
+    return openEventStream(
+      `${this._baseUrl.replace(/^http/, 'ws')}/events`,
+      { ...this._headers, Authorization: `Bearer ${this._token}` },
+      // A refused handshake hides its status; the same REST call reveals it.
+      () => this.listBoards(),
+      options,
+    );
   }
 
   /**
@@ -532,7 +642,8 @@ export class JokelboardClient {
       data: boardData,
       ...(revision !== undefined && { revision }),
     });
-    return d.board;
+    // A key that cannot read the board gets only the new revision back.
+    return d.board ?? { id, revision: d.revision };
   }
 
   // ---- Lists ----
@@ -540,14 +651,20 @@ export class JokelboardClient {
   /**
    * @param {string} boardId
    * @param {string} title
-   * @returns {Promise<object>}
+   * @param {{id?: string}} [options]
+   * @returns {Promise<object>} the created list
    */
-  async createList(boardId, title) {
+  async createList(boardId, title, options = {}) {
     const id = this.resolveBoardId(boardId);
     const cleanTitle = requireId(title, 'title');
-    return this._withRevision(id, (_, revision) =>
-      this._request('POST', `/boards/${encodeId(id, 'boardId')}/lists`, { title: cleanTitle, revision }),
-    );
+    return this._write(id, () => this.getBoardRevision(id), async (_, revision) => {
+      const d = await this._request('POST', `/boards/${encodeId(id, 'boardId')}/lists`, {
+        title: cleanTitle,
+        ...(options.id !== undefined ? { id: options.id } : {}),
+        revision,
+      });
+      return d.list;
+    });
   }
 
   // ---- Cards ----
@@ -557,22 +674,23 @@ export class JokelboardClient {
    * @param {string} listId
    * @param {string} title
    * @param {object} [options]
-   * @returns {Promise<object>}
+   * @returns {Promise<object>} the created card
    */
   async createCard(boardId, listId, title, options) {
     const id = this.resolveBoardId(boardId);
     const cleanTitle = requireId(title, 'title');
     const cleanListId = requireId(listId, 'listId');
-    return this._withRevision(id, (board, revision) => {
-      if (!board.data.lists.some(l => l.id === cleanListId)) {
+    return this._write(id, () => this.getBoard(id), async (board, revision) => {
+      if (board && !board.data.lists.some(l => l.id === cleanListId)) {
         throw new JokelboardConfigurationError(`List "${cleanListId}" does not exist on this board.`);
       }
-      return this._request('POST', `/boards/${encodeId(id, 'boardId')}/cards`, {
+      const d = await this._request('POST', `/boards/${encodeId(id, 'boardId')}/cards`, {
         listId: cleanListId,
         title: cleanTitle,
         ...options,
         revision,
       });
+      return d.card;
     });
   }
 
@@ -605,9 +723,13 @@ export class JokelboardClient {
   async patchCard(boardId, cardId, patchOrFn) {
     const id = this.resolveBoardId(boardId);
     const cleanCardId = requireId(cardId, 'cardId');
-    return this._withRevision(id, async (board, revision) => {
+    const load = () => this.getBoard(id);
+    const send = async (board, revision) => {
       let patch = patchOrFn;
       if (typeof patchOrFn === 'function') {
+        if (!board) {
+          throw new JokelboardError('api_endpoint_permission_denied', 'The function form of patchCard needs boards.read.', 403);
+        }
         const match = findCard(board, c => c.id === cleanCardId);
         if (!match) {
           throw new JokelboardError('card_not_found', `Card "${cleanCardId}" not found on board.`, 404, null);
@@ -623,7 +745,8 @@ export class JokelboardClient {
         { ...patch, revision },
       );
       return d.card;
-    });
+    };
+    return this._write(id, load, send);
   }
 
   // ---- Custom fields ----
@@ -701,8 +824,8 @@ export class JokelboardClient {
   async moveCard(boardId, cardId, toListId, options = {}) {
     const id = this.resolveBoardId(boardId);
     const cleanToListId = requireId(toListId, 'toListId');
-    return this._withRevision(id, (board, revision) => {
-      if (!board.data.lists.some(l => l.id === cleanToListId)) {
+    await this._write(id, () => this.getBoard(id), (board, revision) => {
+      if (board && !board.data.lists.some(l => l.id === cleanToListId)) {
         throw new JokelboardConfigurationError(`Destination list "${cleanToListId}" does not exist on this board.`);
       }
       return this._request(
@@ -744,7 +867,7 @@ export class JokelboardClient {
   async addComment(boardId, cardId, text, options = {}) {
     const id = this.resolveBoardId(boardId);
     const cleanText = sanitiseComment(requireId(text, 'text'));
-    return this._withRevision(id, (_, revision) =>
+    await this._write(id, () => this.getBoardRevision(id), (_, revision) =>
       this._request(
         'POST',
         `/boards/${encodeId(id, 'boardId')}/cards/${encodeId(cardId, 'cardId')}/comments`,
@@ -770,9 +893,9 @@ export class JokelboardClient {
    * @param {string} cardId
    * @returns {Promise<void>}
    */
-  vaultCard(boardId, cardId) {
+  async vaultCard(boardId, cardId) {
     const id = this.resolveBoardId(boardId);
-    return this._withRevision(id, (_, revision) =>
+    await this._write(id, () => this.getBoardRevision(id), (_, revision) =>
       this._request(
         'POST',
         `/boards/${encodeId(id, 'boardId')}/cards/${encodeId(cardId, 'cardId')}/vault`,
@@ -787,9 +910,9 @@ export class JokelboardClient {
    * @param {{toListId?: string, position?: number}} [options]
    * @returns {Promise<void>}
    */
-  restoreCard(boardId, cardId, options = {}) {
+  async restoreCard(boardId, cardId, options = {}) {
     const id = this.resolveBoardId(boardId);
-    return this._withRevision(id, (_, revision) =>
+    await this._write(id, () => this.getBoardRevision(id), (_, revision) =>
       this._request(
         'POST',
         `/boards/${encodeId(id, 'boardId')}/cards/${encodeId(cardId, 'cardId')}/restore`,
@@ -868,14 +991,14 @@ export class JokelboardClient {
    * @param {string} orgId
    * @param {string} tokenId
    * @param {{name?: string|null, avatar?: string|null}} config
-   * @returns {Promise<object>}
+   * @returns {Promise<{name: string, avatarUrl: string|null} | null>} the bot identity
    */
   async configureOrgBotToken(orgId, tokenId, config) {
     return (await this._request(
       'PATCH',
       `/organisations/${encodeId(orgId, 'orgId')}/tokens/${encodeId(tokenId, 'tokenId')}/bot`,
       config,
-    )).token;
+    )).bot;
   }
 }
 

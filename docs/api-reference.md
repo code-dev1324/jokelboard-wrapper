@@ -9,7 +9,7 @@ Method names follow each language's convention:
 ## Me
 
 ### `getMe()` / `get_me()`
-Returns token owner and metadata.
+Returns `token` plus, for board and profile keys, `user`. Organisation keys return `organisation` (`{ id, name }`) and **no** `user`; branch on `token.kind`.
 
 ---
 
@@ -18,30 +18,41 @@ Returns token owner and metadata.
 ### `listBoards()` / `list_boards()`
 Returns all boards reachable by the token.
 
-### `getBoard(boardId)` / `get_board(board_id)`
-Fetches a single board including its full data (lists, cards, presets).
+### `getBoard(boardId, options?)` / `get_board(board_id, *, projection, list_id, lists, images)`
+Fetches a single board including its data (lists, cards, presets).
+
+| Option (TS/JS / Python) | Values | Effect |
+|--------|------|-------------|
+| `projection` / `projection` | `full` (default), `cards` | `cards` drops comments, attachments, cover images, vaulted cards and presets |
+| `listId` / `list_id` | string | Return one list |
+| `lists` / `lists` | string[] | Return several lists, in board order. Not with `listId` |
+| `images` / `images` | `embed`, `refs` | How covers are carried. `board.images` says which you got |
+
+Unless you ask for `embed`, covers totalling over 2 MiB come back as references (`mediaId`, no `data`). Do not pass a filtered board to `replaceBoard`: whatever was filtered out would be deleted.
+
+### `getBoardRevision(boardId)` / `get_board_revision(board_id)`
+Cheap change probe. Returns `{ id, revision, updated_at }`.
 
 ### `replaceBoard(boardId, data, revision?)` / `replace_board(board_id, data, revision=None)`
-Replaces the entire board data object. Optionally pass the current `revision` to guard against concurrent writes.
+Replaces the entire board data object. Optionally pass the current `revision` to guard against concurrent writes. A key that cannot read the board gets back only `{ id, revision }`.
 
 ---
 
 ## Lists
 
-### `createList(boardId, title, options?)` / `create_list(board_id, title, *, id=None, revision=None)`
-Creates a new list at the end of the board.
+### `createList(boardId, title, options?)` / `create_list(board_id, title, *, id=None)`
+Creates a list at the end of the board and returns it.
 
 | Option | Type | Description |
 |--------|------|-------------|
 | `id` | string | Custom list ID (optional) |
-| `revision` | number | Optimistic concurrency guard |
 
 ---
 
 ## Cards
 
 ### `createCard(boardId, listId, title, options?)` / `create_card(...)`
-Creates a card. Returns `{ id, ticket, createdAt, title, categoryId }`.
+Creates a card. Returns `{ id, ticket, createdAt, title, categoryId }`. Python keyword names are `snake_case` (`category_id`, `due_join`, `card_id` for `id`).
 
 | Option | Type | Description |
 |--------|------|-------------|
@@ -52,9 +63,12 @@ Creates a card. Returns `{ id, ticket, createdAt, title, categoryId }`.
 | `labels` | Label[] | Up to 50 labels per card |
 | `assignees` | string[] | Roblox user IDs |
 | `due` | `{ iso: string }` | Due date in ISO 8601 |
+| `dateType` | `due` \| `static` \| `employee` | `static` has no overdue styling; `employee` shows join/depart dates |
+| `dueJoin` / `dueDepart` | `{ iso: string }` | Employee join and depart dates |
+| `id` | string | Custom card ID |
+| `kind` | `filler` | Minimal filler card. Title cards cannot be created through the API |
 | `checklist` | `{ items: [...] }` | Up to 200 checklist items |
 | `attachments` | `{ name, url }[]` | Up to 100 attachments |
-| `revision` | number | |
 
 ### `updateCard(boardId, cardId, fields)` / `update_card(board_id, card_id, fields)`
 Partially update a card. Only include fields you want to change. Pass `null` to clear optional fields. This is a raw PATCH — if you pass a `revision`, it's on you to have fetched a current one; on a stale revision the call throws `RevisionConflictError` with no retry. Use `patchCard` instead when you're reading-then-writing a field (like `checklist`) to avoid managing revisions by hand.
@@ -85,10 +99,9 @@ Move a card to another list or reorder within the current list.
 | Option | Type | Description |
 |--------|------|-------------|
 | `position` | number | 0 = top, omit = bottom |
-| `revision` | number | |
 
 ### `getCardLink(boardId, cardId)` / `get_card_link(board_id, card_id)`
-Returns the shareable web URL for a card.
+Returns the shareable web URL for a card, as a string. Vaulted cards have no link.
 
 ### `addComment(boardId, cardId, text, options?)` / `add_comment(...)`
 Adds a comment. Regular comments cap at 3,000 chars; pass `kind: 'docucomment'` for up to 15,000 chars.
@@ -100,7 +113,7 @@ Adds a comment. Regular comments cap at 3,000 chars; pass `kind: 'docucomment'` 
 ### `getVault(boardId)` / `get_vault(board_id)`
 Lists soft-deleted cards grouped by source list.
 
-### `vaultCard(boardId, cardId, revision?)` / `vault_card(...)`
+### `vaultCard(boardId, cardId)` / `vault_card(...)`
 Soft-deletes a card into the vault.
 
 ### `restoreCard(boardId, cardId, options?)` / `restore_card(...)`
@@ -110,14 +123,54 @@ Restores a vaulted card.
 |--------|------|-------------|
 | `toListId` | string | Destination list (defaults to source list) |
 | `position` | number | Position in the list |
-| `revision` | number | |
 
 ### `purgeCard(boardId, cardId, revision?)` / `purge_card(...)`
 **Permanently deletes** a vaulted card. This action is irreversible.
 
 ---
 
+## Writes, revisions and restricted keys
+
+`createList`, `createCard`, `patchCard`, `moveCard`, `addComment`, `vaultCard` and `restoreCard` fetch the current revision and retry conflicts for you. An organisation key may be allowed to write a board it cannot read (no `boards.read` endpoint permission). These methods then write **without** a revision, so there is no conflict protection, and the function form of `patchCard` throws `api_endpoint_permission_denied`.
+
+Filler and title cards accept only `title` in a patch.
+
+---
+
+## Events
+
+### `streamEvents(options)` / `stream_events(*, on_open=None, reconnect_delay=1.0)`
+Tells you when a board the key can read changes, instead of polling. Needs `boards:read` (organisation keys: `boards.read` and `boards.list`). Not available on the Sandbox API.
+
+An event is `{ id, type: 'board.changed', boardId, revision, at }`. It does not say what changed: read the board. Nothing is replayed, so compare revisions after every connect (`onOpen` / `on_open`). Reconnects back off up to 60s; the stream stops if the key is revoked, loses access, or the client sends bad frames.
+
+```ts
+const stream = client.streamEvents({
+  onOpen: () => catchUp(),
+  onEvent: event => console.log(event.boardId, event.revision),
+  onError: err => console.error(err.message),
+});
+// later: stream.close();
+```
+
+```python
+# pip install 'jokelboard[events]'
+for event in client.stream_events(on_open=catch_up):  # blocks; break to stop
+    print(event["boardId"], event["revision"])
+```
+
+TS/JS use the built-in `WebSocket` of Node 22+. On older Node, pass `webSocketImpl` (the `ws` package). Do not open streams from a web page.
+
+### `verifyWebhookSignature(secret, header, rawBody, toleranceSeconds?)` / `verify_webhook_signature(...)`
+Standalone function. Checks `X-Jokelboard-Signature` against the raw request body and rejects timestamps more than 5 minutes off. Async in TS/JS. Pass the bytes as received, not re-serialised JSON.
+
+Webhooks are configured in the Jokelboard web UI (the API notes they are still rolling out).
+
+---
+
 ## Tokens
+
+> **These methods are unlikely to work with an API key.** Jokelboard's key-management endpoints authenticate with a logged-in web session (cookie and CSRF token), not a bearer token, and the profile and organisation ones live under `/api/...`, not `/api/v1/...`. Manage keys, bots and endpoint permissions in the web UI. The methods are kept for backwards compatibility.
 
 ### Board tokens
 - `listBoardTokens(boardId)` / `list_board_tokens(board_id)`
@@ -136,8 +189,10 @@ Restores a vaulted card.
 - `configureOrgBotToken(orgId, tokenId, config)` / `configure_org_bot_token(org_id, token_id, *, name, avatar)`
 
 Bot config:
-- `name` — display name (max 32 chars), pass `null` to remove bot identity
-- `avatar` — WebP data URL (max 16 KiB), pass `null` to remove avatar only
+- `name` — display name (max 32 chars), pass `null` / `None` to remove bot identity
+- `avatar` — WebP data URL (max 16 KiB), pass `null` / `None` to remove avatar only
+
+Returns the bot identity (`{ name, avatarUrl }` or `null`).
 
 ---
 
@@ -165,3 +220,19 @@ Probes the plugin access level for the current token.
 | Timeout | `timeout` (ms) | `timeout` (seconds) | 10s |
 | Auto-retry on 429 | `retryOnRateLimit` | `retry_on_rate_limit` | `true` |
 | Max retries | `maxRetries` | `max_retries` | `3` |
+| Max conflict retries | `maxConflictRetries` | `max_conflict_retries` | `1` |
+| Extra headers | `headers` | `headers` | none |
+
+---
+
+## Sandbox
+
+Use a sandbox key (`jkb_sbx_...`) with the exported `SANDBOX_BASE_URL`. No paid plan is needed, nothing is stored, and the board ids are fixed (`sbx-personal`, `sbx-org`). Force outcomes with the `X-Sandbox-Persona` and `X-Sandbox-Scenario` headers.
+
+```ts
+const client = new JokelboardClient({
+  token: process.env.JKB_SANDBOX_KEY!,
+  baseUrl: SANDBOX_BASE_URL,
+  headers: { 'X-Sandbox-Persona': 'org' },
+});
+```

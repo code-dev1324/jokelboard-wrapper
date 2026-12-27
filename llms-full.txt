@@ -15,15 +15,15 @@ Unofficial API wrappers for [Jokelboard](https://jokelboard.com), available in J
 
 | Package | Language | Install |
 |---------|----------|---------|
-| [`packages/typescript`](./packages/typescript) | TypeScript (strict, ESM + CJS) | `npm install @jokelboard/typescript` |
-| [`packages/js`](./packages/js) | JavaScript (ESM, no build step) | `npm install @jokelboard/js` |
+| [`packages/typescript`](./packages/typescript) | TypeScript (strict, ESM + CJS) | `npm install @yeetgodpro1324/jokelboard-ts` |
+| [`packages/js`](./packages/js) | JavaScript (ESM, no build step) | `npm install @yeetgodpro1324/jokelboard-js` |
 | [`packages/python`](./packages/python) | Python 3.10+ | `pip install jokelboard` |
 
 ## Quick start
 
 **TypeScript / JavaScript**
 ```ts
-import { JokelboardClient } from '@jokelboard/typescript';
+import { JokelboardClient } from '@yeetgodpro1324/jokelboard-ts';
 
 const client = new JokelboardClient({ token: 'jkb_...' });
 
@@ -54,13 +54,13 @@ with JokelboardClient(token="jkb_...") as client:
 
 | Feature | Supported |
 |---------|-----------|
-| Boards (list, get, replace) | ✅ |
+| Boards (list, get with filters, revision probe, replace) | ✅ |
 | Lists (create) | ✅ |
 | Cards (create, update, patch, move, link, comment) | ✅ |
 | Vault (list, vault, restore, purge) | ✅ |
-| Board tokens | ✅ |
-| Profile tokens | ✅ |
-| Org tokens + bot config | ✅ |
+| Events (WebSocket stream, webhook signature check) | ✅ |
+| Sandbox API | ✅ |
+| Board / profile / org tokens, bot config | ⚠️ needs a web session, see [API reference](./docs/api-reference.md#tokens) |
 | Plugin API (checklist) | ✅ — **not available to org tokens**, see [token compatibility](./docs/token-compatibility.md) |
 | Auto-retry on rate limit | ✅ |
 | Revision conflict error | ✅ |
@@ -68,6 +68,7 @@ with JokelboardClient(token="jkb_...") as client:
 ## License
 
 MIT
+
 
 ---
 
@@ -110,8 +111,8 @@ Run the JS test suite and the TS typecheck+build before considering any client c
 ## Conventions
 
 - **Method names**: `camelCase` in TypeScript/JavaScript, `snake_case` in Python, otherwise identical semantics and identical field names in request/response bodies (server-side field names stay `camelCase` even in Python — e.g. `fieldValues`, not `field_values`).
-- **Client options**: `token`, `baseUrl`/`base_url`, `timeout`, `retryOnRateLimit`/`retry_on_rate_limit`, `maxRetries`/`max_retries`, `maxConflictRetries`/`max_conflict_retries`. Keep option names and defaults identical across all three packages when adding new ones.
-- **Errors**: all three expose the same three classes — `JokelboardError` (base, has `.code`/`.status`/`.raw`), `RateLimitError`, `RevisionConflictError`. New API error codes go in the `ErrorCode` union in `packages/typescript/src/errors.ts` and the equivalent in `packages/python/jokelboard/errors.py` — check both when the API introduces a new error code (see `docs/error-handling.md` for the current list).
+- **Client options**: `token`, `baseUrl`/`base_url`, `timeout`, `headers`, `retryOnRateLimit`/`retry_on_rate_limit`, `maxRetries`/`max_retries`, `maxConflictRetries`/`max_conflict_retries`. Keep option names and defaults identical across all three packages when adding new ones.
+- **Errors**: all three expose the same three classes — `JokelboardError` (base, has `.code`/`.status`/`.raw`), `RateLimitError`, `RevisionConflictError`. New API error codes go in the `ErrorCode` union in `packages/typescript/src/errors.ts` and the `ErrorCode` literal in `packages/python/jokelboard/errors.py` — check both when the API introduces a new error code (see `docs/error-handling.md` for the current list).
 - **Revision-safe writes**: prefer wiring new mutating endpoints through the `_withRevision`/`_with_revision` pattern (see `patchCard`/`patch_card`) over a raw fields-only PATCH, unless the endpoint has no revision concept at all.
 - **Board-scoped clients**: `client.board(boardId)` returns a `BoardClient` with the same methods minus the leading `boardId` argument. New board-level methods should be exposed on both the top-level client and the board-scoped client — check `packages/typescript/src/client.ts` for how `BoardClient` proxies to the top-level implementation.
 
@@ -134,6 +135,7 @@ Jokelboard has two separate API surfaces (Programmatic `/boards/...` and Plugin 
 - Don't invent new error codes client-side; they come from the API. If you're unsure a code is real, check `docs/error-handling.md` first.
 - Don't assume the Plugin API is a smaller version of the Programmatic API — they're genuinely separate surfaces with different token restrictions, see the token compatibility doc.
 
+
 ---
 
 <!-- source: docs/authentication.md -->
@@ -147,6 +149,8 @@ Jokelboard uses bearer tokens with the prefix `jkb_`. There are three token kind
 | `board` | Single board only | Board → Automations menu |
 | `profile` | Your personal boards | User Settings → Security → API Keys |
 | `org` | All boards in an organisation | Organisation admin → API Keys |
+
+To build without a paid plan, mint a free sandbox key (`jkb_sbx_...`) and see [Sandbox](./api-reference.md#sandbox).
 
 Not every kind can reach every API surface — org tokens in particular cannot use the Plugin API. See [Token compatibility](./token-compatibility.md) for the full matrix before picking a token kind.
 
@@ -164,7 +168,7 @@ Pass your token when constructing the client:
 
 **TypeScript / JavaScript**
 ```ts
-import { JokelboardClient } from '@jokelboard/typescript';
+import { JokelboardClient } from '@yeetgodpro1324/jokelboard-ts';
 
 const client = new JokelboardClient({ token: process.env.JOKELBOARD_TOKEN! });
 ```
@@ -183,6 +187,7 @@ client = JokelboardClient(token=os.environ["JOKELBOARD_TOKEN"])
 - Use the narrowest token kind for the job (board key over org key when possible).
 - Rotate tokens if they are ever exposed.
 - Monitor `last_used_at` via `getMe()` to detect unexpected usage.
+
 
 ---
 
@@ -224,6 +229,16 @@ try {
 ```
 
 Board tokens are also surface-restricted, but by their own `type` at creation time (`programmatic` or `plugin`) rather than by kind — see [`createBoardToken`](./api-reference.md#board-tokens).
+
+## Other surfaces
+
+| Surface | Who can use it |
+|---|---|
+| Events (`streamEvents`) | `boards:read` keys; org keys also need `boards.read` and `boards.list` |
+| Sandbox API | Only sandbox keys (`jkb_sbx_...`); real keys are refused |
+| Key management (`*Token*` methods) | A logged-in web session, not API keys |
+
+Org keys can be limited to specific endpoints (`token.endpointPermissions` from `getMe()`). See [restricted keys](./api-reference.md#writes-revisions-and-restricted-keys).
 
 ## Migrating a Plugin API call to the Programmatic API
 
@@ -273,6 +288,7 @@ client.patch_card(board_id, card_id, toggle)
 
 Always pick the narrowest token kind that does the job — see [Authentication → Security](./authentication.md#security).
 
+
 ---
 
 <!-- source: docs/api-reference.md -->
@@ -288,7 +304,7 @@ Method names follow each language's convention:
 ## Me
 
 ### `getMe()` / `get_me()`
-Returns token owner and metadata.
+Returns `token` plus, for board and profile keys, `user`. Organisation keys return `organisation` (`{ id, name }`) and **no** `user`; branch on `token.kind`.
 
 ---
 
@@ -297,30 +313,41 @@ Returns token owner and metadata.
 ### `listBoards()` / `list_boards()`
 Returns all boards reachable by the token.
 
-### `getBoard(boardId)` / `get_board(board_id)`
-Fetches a single board including its full data (lists, cards, presets).
+### `getBoard(boardId, options?)` / `get_board(board_id, *, projection, list_id, lists, images)`
+Fetches a single board including its data (lists, cards, presets).
+
+| Option (TS/JS / Python) | Values | Effect |
+|--------|------|-------------|
+| `projection` / `projection` | `full` (default), `cards` | `cards` drops comments, attachments, cover images, vaulted cards and presets |
+| `listId` / `list_id` | string | Return one list |
+| `lists` / `lists` | string[] | Return several lists, in board order. Not with `listId` |
+| `images` / `images` | `embed`, `refs` | How covers are carried. `board.images` says which you got |
+
+Unless you ask for `embed`, covers totalling over 2 MiB come back as references (`mediaId`, no `data`). Do not pass a filtered board to `replaceBoard`: whatever was filtered out would be deleted.
+
+### `getBoardRevision(boardId)` / `get_board_revision(board_id)`
+Cheap change probe. Returns `{ id, revision, updated_at }`.
 
 ### `replaceBoard(boardId, data, revision?)` / `replace_board(board_id, data, revision=None)`
-Replaces the entire board data object. Optionally pass the current `revision` to guard against concurrent writes.
+Replaces the entire board data object. Optionally pass the current `revision` to guard against concurrent writes. A key that cannot read the board gets back only `{ id, revision }`.
 
 ---
 
 ## Lists
 
-### `createList(boardId, title, options?)` / `create_list(board_id, title, *, id=None, revision=None)`
-Creates a new list at the end of the board.
+### `createList(boardId, title, options?)` / `create_list(board_id, title, *, id=None)`
+Creates a list at the end of the board and returns it.
 
 | Option | Type | Description |
 |--------|------|-------------|
 | `id` | string | Custom list ID (optional) |
-| `revision` | number | Optimistic concurrency guard |
 
 ---
 
 ## Cards
 
 ### `createCard(boardId, listId, title, options?)` / `create_card(...)`
-Creates a card. Returns `{ id, ticket, createdAt, title, categoryId }`.
+Creates a card. Returns `{ id, ticket, createdAt, title, categoryId }`. Python keyword names are `snake_case` (`category_id`, `due_join`, `card_id` for `id`).
 
 | Option | Type | Description |
 |--------|------|-------------|
@@ -331,9 +358,12 @@ Creates a card. Returns `{ id, ticket, createdAt, title, categoryId }`.
 | `labels` | Label[] | Up to 50 labels per card |
 | `assignees` | string[] | Roblox user IDs |
 | `due` | `{ iso: string }` | Due date in ISO 8601 |
+| `dateType` | `due` \| `static` \| `employee` | `static` has no overdue styling; `employee` shows join/depart dates |
+| `dueJoin` / `dueDepart` | `{ iso: string }` | Employee join and depart dates |
+| `id` | string | Custom card ID |
+| `kind` | `filler` | Minimal filler card. Title cards cannot be created through the API |
 | `checklist` | `{ items: [...] }` | Up to 200 checklist items |
 | `attachments` | `{ name, url }[]` | Up to 100 attachments |
-| `revision` | number | |
 
 ### `updateCard(boardId, cardId, fields)` / `update_card(board_id, card_id, fields)`
 Partially update a card. Only include fields you want to change. Pass `null` to clear optional fields. This is a raw PATCH — if you pass a `revision`, it's on you to have fetched a current one; on a stale revision the call throws `RevisionConflictError` with no retry. Use `patchCard` instead when you're reading-then-writing a field (like `checklist`) to avoid managing revisions by hand.
@@ -364,10 +394,9 @@ Move a card to another list or reorder within the current list.
 | Option | Type | Description |
 |--------|------|-------------|
 | `position` | number | 0 = top, omit = bottom |
-| `revision` | number | |
 
 ### `getCardLink(boardId, cardId)` / `get_card_link(board_id, card_id)`
-Returns the shareable web URL for a card.
+Returns the shareable web URL for a card, as a string. Vaulted cards have no link.
 
 ### `addComment(boardId, cardId, text, options?)` / `add_comment(...)`
 Adds a comment. Regular comments cap at 3,000 chars; pass `kind: 'docucomment'` for up to 15,000 chars.
@@ -379,7 +408,7 @@ Adds a comment. Regular comments cap at 3,000 chars; pass `kind: 'docucomment'` 
 ### `getVault(boardId)` / `get_vault(board_id)`
 Lists soft-deleted cards grouped by source list.
 
-### `vaultCard(boardId, cardId, revision?)` / `vault_card(...)`
+### `vaultCard(boardId, cardId)` / `vault_card(...)`
 Soft-deletes a card into the vault.
 
 ### `restoreCard(boardId, cardId, options?)` / `restore_card(...)`
@@ -389,14 +418,54 @@ Restores a vaulted card.
 |--------|------|-------------|
 | `toListId` | string | Destination list (defaults to source list) |
 | `position` | number | Position in the list |
-| `revision` | number | |
 
 ### `purgeCard(boardId, cardId, revision?)` / `purge_card(...)`
 **Permanently deletes** a vaulted card. This action is irreversible.
 
 ---
 
+## Writes, revisions and restricted keys
+
+`createList`, `createCard`, `patchCard`, `moveCard`, `addComment`, `vaultCard` and `restoreCard` fetch the current revision and retry conflicts for you. An organisation key may be allowed to write a board it cannot read (no `boards.read` endpoint permission). These methods then write **without** a revision, so there is no conflict protection, and the function form of `patchCard` throws `api_endpoint_permission_denied`.
+
+Filler and title cards accept only `title` in a patch.
+
+---
+
+## Events
+
+### `streamEvents(options)` / `stream_events(*, on_open=None, reconnect_delay=1.0)`
+Tells you when a board the key can read changes, instead of polling. Needs `boards:read` (organisation keys: `boards.read` and `boards.list`). Not available on the Sandbox API.
+
+An event is `{ id, type: 'board.changed', boardId, revision, at }`. It does not say what changed: read the board. Nothing is replayed, so compare revisions after every connect (`onOpen` / `on_open`). Reconnects back off up to 60s; the stream stops if the key is revoked, loses access, or the client sends bad frames.
+
+```ts
+const stream = client.streamEvents({
+  onOpen: () => catchUp(),
+  onEvent: event => console.log(event.boardId, event.revision),
+  onError: err => console.error(err.message),
+});
+// later: stream.close();
+```
+
+```python
+# pip install 'jokelboard[events]'
+for event in client.stream_events(on_open=catch_up):  # blocks; break to stop
+    print(event["boardId"], event["revision"])
+```
+
+TS/JS use the built-in `WebSocket` of Node 22+. On older Node, pass `webSocketImpl` (the `ws` package). Do not open streams from a web page.
+
+### `verifyWebhookSignature(secret, header, rawBody, toleranceSeconds?)` / `verify_webhook_signature(...)`
+Standalone function. Checks `X-Jokelboard-Signature` against the raw request body and rejects timestamps more than 5 minutes off. Async in TS/JS. Pass the bytes as received, not re-serialised JSON.
+
+Webhooks are configured in the Jokelboard web UI (the API notes they are still rolling out).
+
+---
+
 ## Tokens
+
+> **These methods are unlikely to work with an API key.** Jokelboard's key-management endpoints authenticate with a logged-in web session (cookie and CSRF token), not a bearer token, and the profile and organisation ones live under `/api/...`, not `/api/v1/...`. Manage keys, bots and endpoint permissions in the web UI. The methods are kept for backwards compatibility.
 
 ### Board tokens
 - `listBoardTokens(boardId)` / `list_board_tokens(board_id)`
@@ -415,8 +484,10 @@ Restores a vaulted card.
 - `configureOrgBotToken(orgId, tokenId, config)` / `configure_org_bot_token(org_id, token_id, *, name, avatar)`
 
 Bot config:
-- `name` — display name (max 32 chars), pass `null` to remove bot identity
-- `avatar` — WebP data URL (max 16 KiB), pass `null` to remove avatar only
+- `name` — display name (max 32 chars), pass `null` / `None` to remove bot identity
+- `avatar` — WebP data URL (max 16 KiB), pass `null` / `None` to remove avatar only
+
+Returns the bot identity (`{ name, avatarUrl }` or `null`).
 
 ---
 
@@ -444,6 +515,23 @@ Probes the plugin access level for the current token.
 | Timeout | `timeout` (ms) | `timeout` (seconds) | 10s |
 | Auto-retry on 429 | `retryOnRateLimit` | `retry_on_rate_limit` | `true` |
 | Max retries | `maxRetries` | `max_retries` | `3` |
+| Max conflict retries | `maxConflictRetries` | `max_conflict_retries` | `1` |
+| Extra headers | `headers` | `headers` | none |
+
+---
+
+## Sandbox
+
+Use a sandbox key (`jkb_sbx_...`) with the exported `SANDBOX_BASE_URL`. No paid plan is needed, nothing is stored, and the board ids are fixed (`sbx-personal`, `sbx-org`). Force outcomes with the `X-Sandbox-Persona` and `X-Sandbox-Scenario` headers.
+
+```ts
+const client = new JokelboardClient({
+  token: process.env.JKB_SANDBOX_KEY!,
+  baseUrl: SANDBOX_BASE_URL,
+  headers: { 'X-Sandbox-Persona': 'org' },
+});
+```
+
 
 ---
 
@@ -463,12 +551,11 @@ Base class for all API errors. Always has:
 - `raw` — raw response body
 
 ### `RateLimitError` extends `JokelboardError`
-Thrown when the API returns `429`. Only thrown after all retries are exhausted (retry is on by default).
+Thrown when the API returns `429`. Only thrown after all retries are exhausted (retry is on by default). `code` is the API's code, such as `rate_limited` or `card_rate_limited`.
 
 Additional properties:
-- `retryAfter` — seconds to wait before retrying
-- `limit` — burst limit (default: 10 cards per 5 seconds)
-- `windowMs` — rate limit window in milliseconds
+- `retryAfter` / `retry_after` — seconds to wait before retrying
+- Extra details such as `limit` and `windowMs` are on `raw`
 
 ### `RevisionConflictError` extends `JokelboardError`
 Thrown on `409 revision_conflict` — the board was updated after the revision you supplied.
@@ -524,6 +611,8 @@ except JokelboardError as e:
 
 By default, `RateLimitError` is never raised unless you've exceeded `maxRetries` (default: 3) — the client waits the `retryAfter` delay and retries automatically.
 
+`503 server_busy` is retried the same way, and surfaces as a `JokelboardError` if retries run out.
+
 To disable this:
 
 ```ts
@@ -543,10 +632,65 @@ client = JokelboardClient(token="jkb_...", retry_on_rate_limit=False)
 | `api_token_required` | 401 | No bearer token provided |
 | `invalid_api_token` | 401 | Token is bad, unknown, or revoked |
 | `api_scope_required` | 403 | Token missing required scope |
-| `board_scope_violation` | 403 | Board token used on a different board |
+| `insufficient_scope` | 403 | Plugin route needs `plugin:checklist` or `boards:write` |
+| `api_access_blocked` | 403 | Plan does not include Programmatic API access |
+| `plugin_api_access_blocked` | 403 | Plan does not include Plugin API access |
+| `plugin_not_supported_for_org_tokens` | 403 | Org key used on the Plugin API |
 | `forbidden` | 403 | No access to the board |
 | `vault_access_required` | 403 | Token lacks vault access |
-| `not_found` | 404 | Board not found |
+| `api_endpoint_permission_denied` | 403 | Org key is not permitted to call this endpoint |
+| `not_found` | 404 | Board or token not found, or outside the key's reach |
+| `list_not_found` | 404 | List not found |
 | `card_not_found` | 404 | Card not found |
+| `item_not_found` | 404 | Checklist item not found |
+| `no_checklist` | 404 | Card has no checklist |
 | `revision_conflict` | 409 | Stale revision supplied |
-| `card_rate_limited` | 429 | Burst limit exceeded |
+| `list_exists` | 409 | List id already exists |
+| `card_exists` | 409 | Card id already exists |
+| `card_limit` | 409 | Plan card quota reached |
+| `list_limit` | 409 | Plan list quota reached |
+| `sandbox_key_limit` | 409 | Sandbox key cap reached |
+| `webhook_limit` | 409 | Webhook cap reached |
+| `invalid_projection` | 400 | Bad `projection` |
+| `invalid_list_filter` | 400 | `listId` with `lists`, or empty `lists` |
+| `invalid_images` | 400 | Bad `images` |
+| `invalid_data` | 400 | Board replacement payload invalid |
+| `invalid_card_patch` | 400 | Card patch failed validation |
+| `invalid_card_title` | 400 | Card title has `<`, `>` or control characters |
+| `invalid_list_title` | 400 | List title has `<`, `>` or control characters |
+| `card_title_too_long` | 400 | Card title over 200 characters |
+| `list_title_too_long` | 400 | List title over 80 characters |
+| `invalid_attachment_url` | 400 | Attachment URL is not http(s) |
+| `invalid_chevrons` | 400 | Bad title card `chevrons` |
+| `invalid_filler_style` | 400 | Bad `fillerStyle` |
+| `invalid_type` | 400 | Bad key type |
+| `name_required` | 400 | Name or title empty |
+| `name_reserved` | 400 | Reserved organisation key name |
+| `bot_name_invalid` | 400 | Bot name empty |
+| `avatar_invalid` | 400 | Bot avatar not a WebP data URL within 16 KiB |
+| `text_required` | 400 | Comment empty or rejected |
+| `invalid_webhook_url` | 400 | Webhook address refused |
+| `webhook_unsupported_key` | 400 | Key would never receive events |
+| `unknown_sandbox_scenario` | 400 | Sandbox only |
+| `unknown_sandbox_persona` | 400 | Sandbox only |
+| `reauth_required` | 401 | Web session too old (webhook setup) |
+| `webhook_key_owner_required` | 403 | Only the key's member may set its webhook |
+| `gone` | 410 | Removed `/api/tokens` endpoint |
+| `content_length_required` | 411 | Compressed body without `Content-Length` |
+| `images_too_large_to_embed` | 413 | Covers over 2 MiB with `images=embed` |
+| `payload_too_large` | 413 | Request body too large |
+| `payload_too_complex` | 413 | Too many objects or arrays in body |
+| `unsupported_content_encoding` | 415 | Unsupported `Content-Encoding` |
+| `upgrade_required` | 426 | `/events` fetched without a WebSocket |
+| `rate_limited` | 429 | Request budget exceeded |
+| `card_rate_limited` | 429 | More than 10 cards in 5 seconds |
+| `too_many_streams` | 429 | Event stream cap reached |
+| `webhook_busy` | 429 | Delivery already in flight |
+| `server_busy` | 503 | Too many bodies being read; retried |
+| `server_restarting` | 503 | Stream opened during a restart |
+| `webhooks_unavailable` | 503 | Webhook test could not be sent |
+| `http_error` | any | Client-side: non-JSON error response |
+| `network_error` | - | Client-side: request or stream failed |
+| `request_timeout` | - | Client-side: timed out |
+| `invalid_response` | - | Client-side: unexpected response shape |
+| `configuration_error` | - | Client-side: bad argument (`JokelboardConfigurationError`) |

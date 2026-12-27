@@ -1,6 +1,8 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { JokelboardClient, findCard } from '../src/client.js';
+import { verifyWebhookSignature } from '../src/webhooks.js';
+import { createHmac } from 'node:crypto';
 import {
   JokelboardError,
   JokelboardConfigurationError,
@@ -456,5 +458,122 @@ describe('board()', () => {
     const client = makeClient([], { defaultBoardId: 'default-board' });
     const b = client.board();
     assert.equal(b.id, 'default-board');
+  });
+});
+
+// ---- API parity: org keys, write replies, filters, events helpers ----
+
+/** Records every request; `reply` returns [status, body] for each. */
+function recordingClient(reply, extra = {}) {
+  const calls = [];
+  const fetchImpl = async (url, opts) => {
+    const call = {
+      method: opts.method,
+      path: url.replace('https://api.jokelboard.com/api/v1', ''),
+      body: opts.body ? JSON.parse(opts.body) : undefined,
+      headers: opts.headers,
+    };
+    calls.push(call);
+    const [status, body] = reply(call);
+    return { ok: status < 300, status, headers: { get: () => null }, text: async () => JSON.stringify(body) };
+  };
+  return { calls, client: new JokelboardClient({ token: 'jkb_test', fetchImpl, ...extra }) };
+}
+
+const DENIED = [403, { error: 'api_endpoint_permission_denied', permission: 'boards.read' }];
+
+describe('organisation keys', () => {
+  test('getMe accepts an organisation reply with no user', async () => {
+    const { client } = recordingClient(() => [200, { organisation: { id: 'o1' }, token: { kind: 'org' } }]);
+    assert.equal((await client.getMe()).organisation.id, 'o1');
+  });
+
+  test('a key without boards.read can still create cards, unguarded', async () => {
+    const { client, calls } = recordingClient(c => (c.method === 'GET' ? DENIED : [201, { revision: 43, card: { id: 'n1' } }]));
+    assert.equal((await client.createCard('b1', 'l1', 'T')).id, 'n1');
+    assert.equal(calls[1].body.revision, undefined);
+  });
+
+  test('function-form patch still requires boards.read', async () => {
+    const { client } = recordingClient(() => DENIED);
+    await assert.rejects(
+      () => client.patchCard('b1', 'c1', () => ({})),
+      err => err.code === 'api_endpoint_permission_denied',
+    );
+  });
+
+  test('a denial of another permission is not swallowed', async () => {
+    const { client, calls } = recordingClient(() => [403, { error: 'api_endpoint_permission_denied', permission: 'cards.move' }]);
+    await assert.rejects(() => client.moveCard('b1', 'c1', 'l2'), JokelboardError);
+    assert.equal(calls.length, 1);
+  });
+});
+
+describe('write replies', () => {
+  test('createCard and createList return the entity', async () => {
+    const { client } = recordingClient(c => {
+      if (c.path.endsWith('/revision')) return [200, { revision: 42 }];
+      if (c.method === 'GET') return [200, { board: BOARD }];
+      return [201, c.path.endsWith('/lists') ? { ok: true, list: { id: 'l9' } } : { ok: true, card: { id: 'c9' } }];
+    });
+    assert.deepEqual(await client.createCard('b1', 'l1', 'T'), { id: 'c9' });
+    assert.deepEqual(await client.createList('b1', 'New'), { id: 'l9' });
+  });
+
+  test('addComment reads only the revision, and retries a conflict', async () => {
+    let posts = 0;
+    const { client, calls } = recordingClient(c => {
+      if (c.method === 'GET') return [200, { revision: 42 }];
+      return ++posts === 1 ? [409, { error: 'revision_conflict' }] : [201, {}];
+    });
+    await client.addComment('b1', 'c1', 'hi');
+    assert.equal(calls[0].path, '/boards/b1/revision');
+    assert.equal(posts, 2);
+  });
+});
+
+describe('reads and retries', () => {
+  test('getBoard builds the filter query', async () => {
+    const { client, calls } = recordingClient(() => [200, { board: BOARD }]);
+    await client.getBoard('b1', { projection: 'cards', lists: ['l1', 'l2'] });
+    assert.equal(calls[0].path, '/boards/b1?projection=cards&lists=l1,l2');
+    await assert.rejects(() => client.getBoard('b1', { listId: 'l1', lists: ['l2'] }), JokelboardConfigurationError);
+  });
+
+  test('server_busy is retried', async () => {
+    let n = 0;
+    const { client } = recordingClient(() => (++n === 1 ? [503, { error: 'server_busy', retryAfter: 0 }] : [200, { boards: [] }]));
+    assert.deepEqual(await client.listBoards(), []);
+  });
+
+  test('RateLimitError keeps the API code', async () => {
+    const { client } = recordingClient(() => [429, { error: 'card_rate_limited', retryAfter: 3 }], { retryOnRateLimit: false });
+    await assert.rejects(() => client.listBoards(), err => err instanceof RateLimitError && err.code === 'card_rate_limited');
+  });
+
+  test('extra headers are sent but cannot replace Authorization', async () => {
+    const { client, calls } = recordingClient(() => [200, { boards: [] }], {
+      headers: { 'X-Sandbox-Persona': 'org', authorization: 'nope' },
+    });
+    await client.listBoards();
+    assert.equal(calls[0].headers['X-Sandbox-Persona'], 'org');
+    assert.equal(calls[0].headers.authorization, undefined);
+    assert.equal(calls[0].headers.Authorization, 'Bearer jkb_test');
+  });
+});
+
+describe('verifyWebhookSignature', () => {
+  const body = '{"id":"whd_1"}';
+  const sign = t => `t=${t},v1=${createHmac('sha256', 'whsec_x').update(`${t}.${body}`).digest('hex')}`;
+  const now = Math.floor(Date.now() / 1000);
+
+  test('accepts a fresh, matching signature', async () => {
+    assert.equal(await verifyWebhookSignature('whsec_x', sign(now), body), true);
+  });
+
+  test('rejects tampering, staleness and junk', async () => {
+    assert.equal(await verifyWebhookSignature('whsec_x', sign(now), `${body} `), false);
+    assert.equal(await verifyWebhookSignature('whsec_x', sign(now - 600), body), false);
+    assert.equal(await verifyWebhookSignature('whsec_x', 'junk', body), false);
   });
 });

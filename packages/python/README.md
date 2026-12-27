@@ -32,6 +32,7 @@ with JokelboardClient(token="jkb_...") as client:
 | `max_retries` | `int` | `3` | Max 429 retry attempts |
 | `max_conflict_retries` | `int` | `1` | Max revision-conflict retries |
 | `http_client` | `httpx.Client \| None` | auto | Custom httpx client (useful for testing) |
+| `headers` | `dict \| None` | `None` | Extra request headers |
 
 ## Board proxy
 
@@ -164,10 +165,13 @@ All errors expose:
 |--------|---------|-------------|
 | `get_me()` | `dict` | Current user and token |
 | `list_boards()` | `list[BoardSummary]` | All accessible boards |
-| `get_board(board_id?)` | `Board` | Full board with data |
+| `get_board(board_id?, *, projection?, list_id?, lists?, images?)` | `Board` | Board with data |
+| `get_board_revision(board_id?)` | `BoardRevision` | Change probe |
+| `stream_events(*, on_open?, reconnect_delay?)` | `Iterator[BoardChangedEvent]` | Live change events (`jokelboard[events]`) |
+| `verify_webhook_signature(secret, header, body)` | `bool` | Standalone function |
 | `get_lists(board_id?)` | `list[BoardList]` | All lists |
 | `replace_board(board_id, data, revision?)` | `Board` | Replace board data |
-| `create_list(board_id, title)` | `dict` | Create a list |
+| `create_list(board_id, title, *, id?)` | `BoardList` | Create a list |
 | `create_card(board_id, list_id, title, **kwargs)` | `dict` | Create a card |
 | `update_card(board_id, card_id, fields)` | `BoardCard` | Simple PATCH (manual revision) |
 | `patch_card(board_id, card_id, patch)` | `BoardCard` | Revision-safe PATCH |
@@ -198,4 +202,6 @@ All errors expose:
 | `list_org_tokens(org_id)` | `list[Token]` | List org tokens |
 | `create_org_token(org_id, name)` | `Token` | Create org token |
 | `delete_org_token(org_id, token_id)` | `None` | Delete org token |
-| `configure_org_bot_token(org_id, token_id, *, name?, avatar?)` | `Token` | Set bot name/avatar |
+| `configure_org_bot_token(org_id, token_id, *, name?, avatar?)` | `dict \| None` | Set bot name/avatar |
+
+Events, webhooks, the Sandbox API, restricted organisation keys and the token-method caveat are covered in the [API reference](../../docs/api-reference.md).

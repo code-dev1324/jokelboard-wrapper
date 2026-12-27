@@ -35,6 +35,16 @@ try {
 
 Board tokens are also surface-restricted, but by their own `type` at creation time (`programmatic` or `plugin`) rather than by kind — see [`createBoardToken`](./api-reference.md#board-tokens).
 
+## Other surfaces
+
+| Surface | Who can use it |
+|---|---|
+| Events (`streamEvents`) | `boards:read` keys; org keys also need `boards.read` and `boards.list` |
+| Sandbox API | Only sandbox keys (`jkb_sbx_...`); real keys are refused |
+| Key management (`*Token*` methods) | A logged-in web session, not API keys |
+
+Org keys can be limited to specific endpoints (`token.endpointPermissions` from `getMe()`). See [restricted keys](./api-reference.md#writes-revisions-and-restricted-keys).
+
 ## Migrating a Plugin API call to the Programmatic API
 
 If you're building against an org token and need checklist read/write access, use the Programmatic API instead of `client.plugin`:

@@ -43,11 +43,24 @@ class Comment(TypedDict, total=False):
     text: str
     ts: int
     kind: Literal["comment", "docucomment"]
+    reactions: dict[str, list[str]]  # read-only for API keys
+
+
+class CardImage(TypedDict, total=False):
+    data: str  # absent when the board carries cover references
+    mediaId: str
+    mime: str
+    w: int
+    h: int
+    bytes: int
 
 
 class BoardCard(TypedDict, total=False):
     id: str
-    kind: str
+    kind: str  # "filler", "title" or absent
+    chevrons: bool  # title cards only
+    fillerStyle: Literal["line", "text"]  # filler cards only
+    image: Optional[CardImage]
     ticket: str
     createdAt: int
     title: str
@@ -75,6 +88,7 @@ class BoardList(TypedDict, total=False):
     title: str
     cards: list[BoardCard]
     vaultedCards: list[BoardCard]
+    sort: Literal["newest", "oldest", "alpha"]  # display order only
 
 
 class BoardData(TypedDict, total=False):
@@ -96,6 +110,21 @@ class BoardSummary(TypedDict):
 
 class Board(BoardSummary, total=False):
     data: BoardData
+    images: Literal["embed", "refs"]
+
+
+class BoardRevision(TypedDict):
+    id: str
+    revision: int
+    updated_at: int
+
+
+class BoardChangedEvent(TypedDict):
+    id: str
+    type: str
+    boardId: str
+    revision: int
+    at: int
 
 
 class CardMatch(TypedDict):
@@ -114,7 +143,8 @@ class Token(TypedDict, total=False):
     createdBySub: Optional[str]
     created_at: int
     last_used_at: Optional[int]
-    bot: Optional[dict[str, Any]]
+    bot: Optional[dict[str, Any]]  # {"name": str, "avatarUrl": str | None}
+    endpointPermissions: Optional[list[str]]  # org keys; None means unrestricted
 
 
 class VaultedCard(TypedDict, total=False):

@@ -1,4 +1,4 @@
-import { JokelboardClient, RevisionConflictError } from '@jokelboard/typescript';
+import { JokelboardClient } from '@yeetgodpro1324/jokelboard-ts';
 
 const client = new JokelboardClient({ token: process.env.JOKELBOARD_TOKEN! });
 
@@ -36,30 +36,20 @@ if (doneList) {
 }
 
 // Get the shareable link
-const link = await client.getCardLink(BOARD_ID, card.id);
-console.log(`Card URL: ${link.url}`);
+const url = await client.getCardLink(BOARD_ID, card.id);
+console.log(`Card URL: ${url}`);
 
 // Vault (soft-delete) and restore
 await client.vaultCard(BOARD_ID, card.id);
 await client.restoreCard(BOARD_ID, card.id, { toListId: firstList.id });
 
-// Handle revision conflicts
-try {
-  await client.updateCard(BOARD_ID, card.id, { title: 'Updated title', revision: 0 });
-} catch (err) {
-  if (err instanceof RevisionConflictError) {
-    const fresh = await client.getBoard(BOARD_ID);
-    await client.updateCard(BOARD_ID, card.id, {
-      title: 'Updated title',
-      revision: fresh.revision,
-    });
-  }
-}
+// Read-modify-write: patchCard handles revisions and retries conflicts
+await client.patchCard(BOARD_ID, card.id, current => ({ title: `${current.title} (updated)` }));
 
 // Plugin API
 const pluginBoard = await client.plugin.getBoard(BOARD_ID);
 const firstCard = pluginBoard.lists[0]?.cards[0];
 const firstItem = firstCard?.checklist?.items[0];
-if (firstItem?.id) {
+if (firstCard && firstItem?.id) {
   await client.plugin.toggleChecklistItem(BOARD_ID, firstCard.id, firstItem.id);
 }

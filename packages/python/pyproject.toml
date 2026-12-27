@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "jokelboard"
-version = "2.0.0"
+version = "3.0.0"
 description = "Python client for the Jokelboard API"
 readme = "README.md"
 license = { text = "MIT" }
@@ -12,6 +12,9 @@ authors = [{ name = "code-dev1324" }]
 requires-python = ">=3.10"
 keywords = ["jokelboard", "api", "client", "kanban"]
 dependencies = ["httpx>=0.27.0"]
+
+[project.optional-dependencies]
+events = ["websockets>=13"]
 
 [project.urls]
 Repository = "https://github.com/code-dev1324/jokelboard-wrapper"
